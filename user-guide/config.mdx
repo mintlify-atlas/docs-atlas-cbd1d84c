@@ -1,0 +1,251 @@
+---
+title: "Configuring TFLint with .tflint.hcl or JSON"
+description: "Learn how to configure TFLint using HCL or JSON config files. Covers all options: format, plugins, rules, modules, variables, and version constraints."
+---
+
+TFLint reads its configuration from a file you place in your project or home directory. You can control every aspect of linting behavior — output format, which modules to analyze, which rules to enable, and which plugins to load — through this single file rather than repeating flags on every CLI invocation.
+
+## Config file lookup order
+
+TFLint searches for a configuration file in the following order and uses the first one it finds:
+
+1. File passed with the `--config` CLI flag
+2. File set by the `TFLINT_CONFIG_FILE` environment variable
+3. `./.tflint.hcl` in the current directory
+4. `./.tflint.json` in the current directory
+5. `~/.tflint.hcl` in your home directory
+6. `~/.tflint.json` in your home directory
+
+<Note>
+When using `--chdir` or `--recursive`, file paths are resolved relative to each module directory. To use a config from the working directory when recursing, pass an absolute path:
+
+```bash
+tflint --recursive --config "$(pwd)/.tflint.hcl"
+```
+</Note>
+
+## File format
+
+The config file can be written in [HCL](https://github.com/hashicorp/hcl) (`.tflint.hcl`) or [HCL-compatible JSON](https://developer.hashicorp.com/terraform/language/syntax/json) (`.tflint.json`). The format is determined by the file extension. Both formats support identical configuration options and follow the same structure as Terraform's `.tf` and `.tf.json` files.
+
+<CodeGroup>
+
+```hcl .tflint.hcl
+tflint {
+  required_version = ">= 0.50"
+}
+
+config {
+  format = "compact"
+  plugin_dir = "~/.tflint.d/plugins"
+
+  call_module_type = "local"
+  force = false
+  disabled_by_default = false
+
+  ignore_module = {
+    "terraform-aws-modules/vpc/aws"            = true
+    "terraform-aws-modules/security-group/aws" = true
+  }
+
+  varfile = ["example1.tfvars", "example2.tfvars"]
+  variables = ["foo=bar", "bar=[\"baz\"]"]
+}
+
+plugin "aws" {
+  enabled = true
+  version = "0.4.0"
+  source  = "github.com/terraform-linters/tflint-ruleset-aws"
+}
+
+rule "aws_instance_invalid_type" {
+  enabled = false
+}
+```
+
+```json .tflint.json
+{
+  "tflint": {
+    "required_version": ">= 0.50"
+  },
+  "config": {
+    "format": "compact",
+    "plugin_dir": "~/.tflint.d/plugins",
+    "call_module_type": "local",
+    "force": false,
+    "disabled_by_default": false,
+    "ignore_module": {
+      "terraform-aws-modules/vpc/aws": true,
+      "terraform-aws-modules/security-group/aws": true
+    },
+    "varfile": ["example1.tfvars", "example2.tfvars"],
+    "variables": ["foo=bar", "bar=[\"baz\"]"]
+  },
+  "plugin": {
+    "aws": {
+      "enabled": true,
+      "version": "0.4.0",
+      "source": "github.com/terraform-linters/tflint-ruleset-aws"
+    }
+  },
+  "rule": {
+    "aws_instance_invalid_type": {
+      "enabled": false
+    }
+  }
+}
+```
+
+</CodeGroup>
+
+## `tflint` block
+
+The `tflint` block contains top-level TFLint settings.
+
+### `required_version`
+
+Restricts the TFLint version that can run this configuration. Uses the same version constraint syntax as [Terraform's `required_version`](https://developer.hashicorp.com/terraform/language/settings#specifying-a-required-terraform-version).
+
+```hcl
+tflint {
+  required_version = ">= 0.50"
+}
+```
+
+If the running TFLint version does not satisfy the constraint, TFLint exits with an error before processing any rules.
+
+## `config` block
+
+The `config` block controls TFLint's runtime behavior.
+
+<ParamField path="format" type="string" default="default">
+  Sets the output format. Equivalent to the `--format` CLI flag. Valid values are `default`, `json`, `checkstyle`, `junit`, `compact`, and `sarif`. In recursive mode (`--recursive`), this setting is ignored in config files and must be set via flag.
+</ParamField>
+
+<ParamField path="plugin_dir" type="string" default="~/.tflint.d/plugins">
+  Sets the directory where TFLint looks for and installs plugins. Defaults to `~/.tflint.d/plugins`, or `./.tflint.d/plugins` if that directory already exists in your working directory. See [configuring plugins](/user-guide/plugins) for details.
+</ParamField>
+
+<ParamField path="call_module_type" type="string" default="local">
+  Controls which module types TFLint analyzes. Equivalent to the `--call-module-type` CLI flag. Valid values are:
+
+  - `local` (default) — analyze only local modules
+  - `all` — analyze both local and remote modules
+  - `none` — skip all module calls
+
+```hcl
+config {
+  call_module_type = "all"
+}
+```
+</ParamField>
+
+<ParamField path="force" type="boolean" default="false">
+  When set to `true`, TFLint exits with status `0` even when issues are found. Equivalent to the `--force` CLI flag. By default, TFLint returns:
+
+  - `0` — no issues found
+  - `1` — errors occurred
+  - `2` — issues found, no errors
+
+  In recursive mode (`--recursive`), this setting is ignored in config files and must be set via flag.
+</ParamField>
+
+<ParamField path="disabled_by_default" type="boolean" default="false">
+  When set to `true`, only rules explicitly enabled in the config or via `--enable-rule` are run. All other rules, including defaults, are disabled. Equivalent to using `--only` on the CLI.
+
+  <Note>`--only` on the command line takes precedence and ignores `--enable-rule` / `--disable-rule` flags.</Note>
+
+```hcl
+config {
+  disabled_by_default = true
+}
+
+rule "aws_instance_invalid_type" {
+  enabled = true
+}
+
+rule "aws_instance_previous_type" {
+  enabled = true
+}
+```
+</ParamField>
+
+<ParamField path="ignore_module" type="object">
+  A map of module sources to skip when calling modules. Specify module sources (not module IDs). Requires `call_module_type` to be set to `all` or `local`. Equivalent to the `--ignore-module` CLI flag.
+
+```hcl
+config {
+  call_module_type = "all"
+  ignore_module = {
+    "terraform-aws-modules/vpc/aws"            = true
+    "terraform-aws-modules/security-group/aws" = true
+  }
+}
+```
+</ParamField>
+
+<ParamField path="varfile" type="string[]">
+  A list of `.tfvars` files to load Terraform variable values from. Equivalent to `--var-file`. Files `terraform.tfvars` and any `*.auto.tfvars` present in the module directory are loaded automatically.
+
+```hcl
+config {
+  varfile = ["example1.tfvars", "example2.tfvars"]
+}
+```
+</ParamField>
+
+<ParamField path="variables" type="string[]">
+  A list of inline Terraform variable assignments in `key=value` format. Equivalent to `--var`. This is useful for passing values that would otherwise come from the environment or a tfvars file.
+
+```hcl
+config {
+  variables = ["foo=bar", "bar=[\"baz\"]"]
+}
+```
+</ParamField>
+
+## `rule` blocks
+
+`rule` blocks let you enable or disable individual rules and pass rule-specific configuration. Each rule's documentation specifies its default enabled state.
+
+To enable a rule that is disabled by default:
+
+```hcl
+rule "terraform_unused_declarations" {
+  enabled = true
+}
+```
+
+To disable a rule that is enabled by default:
+
+```hcl
+rule "aws_instance_previous_type" {
+  enabled = false
+}
+```
+
+The `enabled` attribute is required in every `rule` block. Some rules accept additional attributes — see each rule's documentation for details.
+
+You can also enable or disable rules via the `--enable-rule` and `--disable-rule` CLI flags.
+
+## `plugin` blocks
+
+`plugin` blocks declare which plugins TFLint should load. See [configuring plugins](/user-guide/plugins) for the full reference on plugin attributes, installation, and the bundled Terraform ruleset.
+
+```hcl
+plugin "aws" {
+  enabled = true
+  version = "0.4.0"
+  source  = "github.com/terraform-linters/tflint-ruleset-aws"
+}
+```
+
+## Rule config priority
+
+When multiple sources configure the same rule, TFLint applies them in this order (highest priority first):
+
+1. `--only` CLI flag
+2. `--enable-rule` / `--disable-rule` CLI flags
+3. `rule` blocks in the config file
+4. `preset` in the config file (tflint-ruleset-terraform only)
+5. `disabled_by_default` in the config file

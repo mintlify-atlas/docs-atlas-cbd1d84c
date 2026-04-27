@@ -1,0 +1,273 @@
+---
+title: "Run TFLint in CI/CD pipelines"
+description: "Set up TFLint in GitHub Actions and other CI systems, with output formats, exit codes, and caching strategies for fast, reliable pipeline runs."
+---
+
+Running TFLint in CI catches Terraform misconfigurations before they reach a review or deployment stage. TFLint is designed for automation: it produces machine-readable output formats, exposes predictable exit codes, and integrates with platform-native features like GitHub Code Scanning and test-result reporters.
+
+## Exit codes
+
+TFLint uses distinct exit codes so your pipeline can distinguish between tool errors and lint findings:
+
+| Code | Meaning |
+|---|---|
+| `0` | No issues found |
+| `1` | A tool error occurred (configuration problem, plugin failure, etc.) |
+| `2` | No tool errors, but one or more rule violations were found |
+
+By default any finding — regardless of severity — causes TFLint to exit with code `2`. You can change this behavior with two flags:
+
+- `--minimum-failure-severity=[error|warning|notice]` — only exit non-zero when a finding meets or exceeds the specified severity. For example, `--minimum-failure-severity=error` lets warnings and notices pass without failing the pipeline.
+- `--force` — always exit `0`, even if findings are present. Use this for advisory-only pipelines where you want to surface information without blocking merges.
+
+## Output formats and color
+
+Use `--format` to select an output format suited to your CI platform:
+
+| Format | Flag | Best for |
+|---|---|---|
+| Default | `--format=default` | Human-readable terminal output |
+| SARIF | `--format=sarif` | GitHub Code Scanning |
+| JUnit | `--format=junit` | Test result reporters |
+| Checkstyle | `--format=checkstyle` | Jenkins and other XML-based tools |
+| JSON | `--format=json` | Custom post-processing |
+| Compact | `--format=compact` | Concise single-line output |
+
+TFLint auto-detects whether its output is going to a terminal and enables color accordingly. In CI environments where the output is piped or captured, color is off by default. Use `--color` to force color output (for example, in CI systems that support ANSI codes) or `--no-color` to suppress it explicitly.
+
+## GitHub Actions
+
+The [setup-tflint](https://github.com/terraform-linters/setup-tflint) action installs TFLint and optionally caches plugins, making it the recommended approach for GitHub Actions pipelines.
+
+### Basic setup
+
+```yaml
+name: TFLint
+
+on: [push, pull_request]
+
+jobs:
+  tflint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: Init TFLint
+        run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run TFLint
+        run: tflint
+```
+
+<Note>
+  Always run `tflint --init` before `tflint` in CI. This downloads any plugins declared in your `.tflint.hcl`. Without it, TFLint will only apply the bundled Terraform ruleset.
+</Note>
+
+### Rate limiting
+
+Plugin installation fetches release assets from GitHub. In CI, unauthenticated requests to the GitHub API are subject to strict rate limits. Set `GITHUB_TOKEN` on the `--init` step to authenticate requests:
+
+```yaml
+- name: Init TFLint
+  run: tflint --init
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+<Tip>
+  You only need `GITHUB_TOKEN` on the `--init` step, not on the `tflint` run step. Plugins are already installed by the time the lint step runs.
+</Tip>
+
+### Plugin caching
+
+The `setup-tflint` action supports caching the plugin directory between runs. Add `cache: true` to avoid re-downloading plugins on every run:
+
+```yaml
+- uses: terraform-linters/setup-tflint@v4
+  with:
+    tflint_version: latest
+    github_token: ${{ secrets.GITHUB_TOKEN }}
+    cache: true
+```
+
+### GitHub Code Scanning with SARIF
+
+Upload TFLint findings to GitHub Code Scanning using the SARIF output format. Findings appear in the **Security** tab of your repository alongside other code scanning alerts.
+
+```yaml
+- name: Run TFLint (SARIF)
+  run: tflint --format=sarif > tflint-results.sarif
+  continue-on-error: true
+
+- name: Upload SARIF results
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: tflint-results.sarif
+```
+
+<Note>
+  Use `continue-on-error: true` on the TFLint step when uploading SARIF, so that the upload step always runs even when TFLint exits with code `2`. The pipeline will still be marked as failed after upload.
+</Note>
+
+## Monorepo and recursive mode
+
+For repositories containing multiple Terraform modules, use `--recursive` to lint every module directory in a single run:
+
+```yaml
+- name: Run TFLint (recursive)
+  run: tflint --recursive
+```
+
+TFLint walks subdirectories and runs a separate inspection in each directory that contains `.tf` files. You can control parallelism with `--max-workers`:
+
+```yaml
+- name: Run TFLint (recursive, limited parallelism)
+  run: tflint --recursive --max-workers=4
+```
+
+<Tip>
+  In recursive mode, use `--minimum-failure-severity=error` to suppress warnings from dozens of modules that might otherwise create noisy CI output during initial adoption.
+</Tip>
+
+## Docker
+
+Use the official Docker image when you cannot install binaries directly, or when you want a hermetic environment with a pinned TFLint version:
+
+<Tabs>
+  <Tab title="Lint only">
+    ```bash
+    docker run --rm -v $(pwd):/data -t ghcr.io/terraform-linters/tflint
+    ```
+  </Tab>
+  <Tab title="Init and lint">
+    Override the entrypoint to run both `--init` and `tflint` in one container:
+
+    ```bash
+    docker run --rm -v $(pwd):/data -t \
+      --entrypoint /bin/sh \
+      ghcr.io/terraform-linters/tflint \
+      -c "tflint --init && tflint"
+    ```
+  </Tab>
+  <Tab title="GitHub Actions with Docker">
+    ```yaml
+    - name: Run TFLint via Docker
+      run: |
+        docker run --rm \
+          -v ${{ github.workspace }}:/data \
+          --entrypoint /bin/sh \
+          ghcr.io/terraform-linters/tflint \
+          -c "tflint --init && tflint"
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    ```
+  </Tab>
+</Tabs>
+
+## Other CI platforms
+
+<Tabs>
+  <Tab title="GitLab CI">
+    ```yaml
+    tflint:
+      image: ghcr.io/terraform-linters/tflint:latest
+      stage: validate
+      before_script:
+        - tflint --init
+      script:
+        - tflint
+    ```
+  </Tab>
+  <Tab title="CircleCI">
+    ```yaml
+    jobs:
+      tflint:
+        docker:
+          - image: ghcr.io/terraform-linters/tflint:latest
+        steps:
+          - checkout
+          - run:
+              name: Init TFLint
+              command: tflint --init
+          - run:
+              name: Run TFLint
+              command: tflint
+    ```
+  </Tab>
+  <Tab title="Azure Pipelines">
+    ```yaml
+    steps:
+      - script: |
+          curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+        displayName: Install TFLint
+
+      - script: tflint --init
+        displayName: Init TFLint
+        env:
+          GITHUB_TOKEN: $(GITHUB_TOKEN)
+
+      - script: tflint --format=junit > tflint-results.xml
+        displayName: Run TFLint
+
+      - task: PublishTestResults@2
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: tflint-results.xml
+        condition: always()
+    ```
+  </Tab>
+</Tabs>
+
+## Recommended pipeline configuration
+
+A production-ready GitHub Actions workflow that combines plugin caching, rate-limit avoidance, and SARIF upload:
+
+```yaml
+name: TFLint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  tflint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          cache: true
+
+      - name: Init TFLint
+        run: tflint --init
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run TFLint
+        run: tflint --format=sarif > tflint.sarif
+        continue-on-error: true
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: tflint.sarif
+```
+
+<Note>
+  The `security-events: write` permission is required to upload SARIF results to GitHub Code Scanning.
+</Note>

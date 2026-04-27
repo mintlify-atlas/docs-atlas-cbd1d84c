@@ -1,0 +1,111 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "TFLint",
+  "projectDescription": "A pluggable Terraform linter that finds possible errors, enforces best practices, and warns about deprecated syntax via a gRPC-based plugin system.",
+  "theme": "aspen",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "User Guide",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "user-guide/config",
+              "user-guide/plugins",
+              "user-guide/environment-variables"
+            ]
+          },
+          {
+            "group": "Running TFLint",
+            "pages": [
+              "user-guide/working-directory",
+              "user-guide/calling-modules",
+              "user-guide/annotations",
+              "user-guide/autofix",
+              "user-guide/compatibility"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "user-guide/editor-integration",
+              "user-guide/ci-integration"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Developer Guide",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "developer-guide/architecture",
+              "developer-guide/building"
+            ]
+          },
+          {
+            "group": "Writing Plugins",
+            "pages": [
+              "developer-guide/plugins",
+              "developer-guide/api-compatibility"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Pluggable architecture using gRPC-based plugin system",
+    "Detect invalid resource configurations for AWS, Azure, and GCP",
+    "Enforce Terraform best practices and naming conventions",
+    "Warn about deprecated syntax and unused declarations",
+    "Autofix support for fixable issues",
+    "Recursive directory inspection with parallel workers",
+    "Language Server Protocol (LSP) support for editor integration",
+    "Multiple output formats: default, JSON, checkstyle, JUnit, compact, SARIF",
+    "Inline annotation suppression with tflint-ignore comments",
+    "Automatic plugin installation via tflint --init"
+  ],
+  "publicApiSurface": [
+    "tflint --init",
+    "tflint --chdir=DIR",
+    "tflint --recursive",
+    "tflint --format=[default|json|checkstyle|junit|compact|sarif]",
+    "tflint --fix",
+    "tflint --enable-rule=RULE_NAME",
+    "tflint --disable-rule=RULE_NAME",
+    "tflint --only=RULE_NAME",
+    "tflint --enable-plugin=PLUGIN_NAME",
+    "tflint --var-file=FILE",
+    "tflint --var='foo=bar'",
+    "tflint --call-module-type=[all|local|none]",
+    "tflint --filter=FILE",
+    "tflint --force",
+    "tflint --minimum-failure-severity=[error|warning|notice]",
+    "tflint --langserver",
+    "tflint --no-parallel-runners",
+    "tflint --max-workers=N",
+    ".tflint.hcl config file",
+    "plugin block in .tflint.hcl",
+    "rule block in .tflint.hcl",
+    "# tflint-ignore annotation",
+    "# tflint-ignore-file annotation",
+    "TFLINT_LOG environment variable",
+    "TFLINT_CONFIG_FILE environment variable",
+    "TFLINT_PLUGIN_DIR environment variable",
+    "GITHUB_TOKEN environment variable"
+  ]
+}

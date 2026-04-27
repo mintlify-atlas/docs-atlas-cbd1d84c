@@ -1,0 +1,91 @@
+---
+title: "TFLint plugin SDK API compatibility"
+description: "Understand how TFLint and the plugin SDK version compatibility works, including protocol versions, stable interfaces, and upgrade guidance."
+---
+
+TFLint and its plugins communicate over a gRPC interface versioned independently of either binary's release version. Understanding this versioning model helps you choose SDK and TFLint versions that work together, and tells you what to check before upgrading either side.
+
+## How version compatibility works
+
+TFLint uses [go-plugin](https://github.com/hashicorp/go-plugin) to negotiate a protocol version when a plugin starts. Each TFLint release declares the protocol versions it supports, and each plugin (via the SDK) declares the protocol version it was built against. If the versions are incompatible, TFLint reports an error and exits rather than proceeding with a mismatched interface.
+
+The SDK wraps this negotiation so you do not need to handle it directly. When you build a plugin with the SDK, the protocol version is embedded automatically. You only need to ensure your SDK version is compatible with the TFLint versions you want to support.
+
+<Note>
+  If TFLint detects a protocol mismatch at startup, it prints: `TFLint is not compatible with this version of the "{name}" plugin. A newer TFLint or plugin version may be required.`
+</Note>
+
+## Current compatibility matrix
+
+The table below shows the currently supported protocol version, the minimum SDK version that implements it, and the minimum TFLint version that supports it.
+
+| Protocol version | Minimum SDK version | Minimum TFLint version |
+|---|---|---|
+| 11 | v0.16.0 | v0.46.0 |
+
+All SDK versions from v0.16.0 onward and all TFLint versions from v0.46.0 onward use protocol version 11. You can use any combination within these ranges.
+
+## Behavior differences within the compatible range
+
+While two versions may share a protocol version, individual features can be gated on specific SDK or TFLint releases. The table below lists known behavior differences you should be aware of when mixing versions.
+
+| Feature | Introduced in SDK | Introduced in TFLint | Older behavior |
+|---|---|---|---|
+| Ephemeral values | v0.22.0 | v0.55.0 | TFLint returns `ErrSensitive` instead of the ephemeral value to plugins built with SDK v0.21.0 or earlier |
+
+For full change details, see:
+- [tflint #2178](https://github.com/terraform-linters/tflint/pull/2178)
+- [tflint-plugin-sdk #358](https://github.com/terraform-linters/tflint-plugin-sdk/pull/358)
+
+## What is stable
+
+The gRPC interface (protocol version 11) is the stable contract between TFLint and plugins. TFLint guarantees that:
+
+- All plugins built against SDK v0.16.0+ will work with any TFLint v0.46.0+ release that shares protocol version 11.
+- TFLint will not change the wire format of existing RPC methods in a way that breaks older plugins within the same protocol version.
+- Any incompatible interface change will be published as a new protocol version with a corresponding minimum SDK and TFLint version bump.
+
+## What may change
+
+Within a compatible protocol version, TFLint may add new RPC methods or new fields to existing messages. Plugins built against an older SDK will not use these additions, but they will not break. The following are subject to change without a protocol version bump:
+
+- New `Runner` methods on the SDK (your plugin just will not call them if built against an older SDK)
+- New error types or sentinel errors for edge cases (like `ErrSensitive` for ephemeral values)
+- Internal implementation details of the SDK helpers
+
+## Checking compatibility when upgrading
+
+When you upgrade TFLint, check the release notes for any protocol version change. If the protocol version has not changed, your existing plugins continue to work without rebuilding.
+
+When you upgrade the SDK in your plugin, rebuild and re-release the plugin binary. The new binary will use whatever protocol version the new SDK targets.
+
+<Steps>
+  <Step title="Check the TFLint release notes">
+    Before upgrading TFLint, review the changelog for entries about the plugin SDK or protocol version. A protocol bump requires you to rebuild any plugins you maintain against an SDK version that supports the new protocol.
+  </Step>
+  <Step title="Verify the SDK version in go.mod">
+    In your plugin repository, check the `github.com/terraform-linters/tflint-plugin-sdk` entry in `go.mod`. Compare it against the compatibility matrix above to confirm you are within the supported range.
+
+    ```console
+    $ grep tflint-plugin-sdk go.mod
+    github.com/terraform-linters/tflint-plugin-sdk v0.24.0
+    ```
+  </Step>
+  <Step title="Test with tflint -v">
+    Run `tflint -v` after installing your updated plugin to confirm TFLint detects it without a version mismatch error:
+
+    ```console
+    $ tflint -v
+    TFLint version 0.55.0
+    + ruleset.myplugin (1.2.0)
+    ```
+
+    If TFLint exits with an incompatibility error, update your SDK to a version compatible with your TFLint release and rebuild the plugin.
+  </Step>
+</Steps>
+
+## Where to find version information
+
+- **TFLint release notes**: [github.com/terraform-linters/tflint/releases](https://github.com/terraform-linters/tflint/releases)
+- **SDK changelog**: [github.com/terraform-linters/tflint-plugin-sdk/releases](https://github.com/terraform-linters/tflint-plugin-sdk/releases)
+- **SDK API reference**: [pkg.go.dev/github.com/terraform-linters/tflint-plugin-sdk](https://pkg.go.dev/github.com/terraform-linters/tflint-plugin-sdk)

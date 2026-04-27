@@ -1,0 +1,62 @@
+---
+title: "Inspect multiple directories with TFLint"
+description: "Use --chdir and --recursive to lint Terraform modules outside your current directory, with parallel execution and configurable worker counts."
+---
+
+TFLint can lint Terraform modules that live in a different directory from where you invoke it. The `--chdir` flag lets you target a single directory, while `--recursive` walks every subdirectory automatically — making it straightforward to lint an entire repository in one command.
+
+## Switching to a specific directory
+
+The `--chdir` flag changes the working directory before TFLint loads any files. Its behavior mirrors [Terraform's own `--chdir`](https://developer.hashicorp.com/terraform/cli/commands#switching-working-directory-with-chdir):
+
+```bash
+$ tflint --chdir=environments/production
+```
+
+Keep these points in mind when using `--chdir`:
+
+- **Config file loading**: TFLint loads `.tflint.hcl` from the *changed* directory, not from where you ran the command. Running `tflint --chdir=dir` reads `dir/.tflint.hcl`, not `./.tflint.hcl`.
+- **Relative paths**: All relative paths are resolved against the changed directory. If you need to reference a file in your original directory, pass an absolute path — for example: `tflint --config=$(realpath .tflint.hcl)`.
+- **`path.cwd`**: This value reflects the *original* working directory, not the changed one. This is consistent with how Terraform itself handles `--chdir`.
+
+## Running recursively
+
+The `--recursive` flag inspects every subdirectory, equivalent to running `--chdir` for each one individually:
+
+```bash
+$ tflint --recursive
+```
+
+Recursive inspection runs in **parallel by default**, using one worker per CPU. You can control the level of parallelism with `--max-workers`:
+
+```bash
+$ tflint --recursive --max-workers=4
+```
+
+## Initializing plugins recursively
+
+Both `--init` and `--version` support `--recursive`. When you need to install required plugins across all modules at once, run `--init` first:
+
+```bash
+$ tflint --recursive --init
+$ tflint --recursive
+```
+
+<Note>
+`--recursive --init` installs plugins in every subdirectory. Run it once after adding or updating plugin configurations, then run `--recursive` for linting.
+</Note>
+
+## Filtering issues by file
+
+Use `--filter` to restrict output to issues in specific files or matching a glob pattern. This is useful when you want to lint a subset of files in a large module:
+
+```bash
+$ tflint --filter=main.tf
+$ tflint --filter="modules/**"
+```
+
+You can pass `--filter` multiple times to include multiple patterns. Only issues in files matching at least one of the patterns are reported; issues in other files are silently ignored.
+
+<Note>
+`--filter` affects which issues are *reported*, not which files are *parsed*. TFLint still loads and evaluates all `.tf` files in the working directory — the filter is applied after evaluation.
+</Note>

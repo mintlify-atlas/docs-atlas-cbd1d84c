@@ -1,0 +1,206 @@
+---
+title: "Configuring TFLint plugins and rulesets"
+description: "Declare, install, and manage TFLint plugins with tflint --init. Covers plugin attributes, directories, GitHub rate limiting, manual install, and Renovate."
+---
+
+TFLint's rule system is built around plugins. Each plugin ships a ruleset that targets a specific provider or concern — for example, AWS resource validation or general Terraform best practices. You declare the plugins you want in your `.tflint.hcl` file, and TFLint takes care of downloading and verifying them.
+
+## Declaring a plugin
+
+Add a `plugin` block to your `.tflint.hcl` to declare a plugin:
+
+```hcl
+plugin "foo" {
+  enabled = true
+  version = "0.1.0"
+  source  = "github.com/org/tflint-ruleset-foo"
+}
+```
+
+Once the `source` and `version` are set, run `tflint --init` to download and install the plugin automatically:
+
+```console
+$ tflint --init
+Installing "foo" plugin...
+Installed "foo" (source: github.com/org/tflint-ruleset-foo, version: 0.1.0)
+$ tflint -v
+TFLint version 0.28.1
++ ruleset.foo (0.1.0)
+```
+
+## Plugin attributes
+
+These attributes are reserved by TFLint itself. Each plugin can also define its own additional attributes — see the individual plugin's documentation for details.
+
+<ParamField path="enabled" type="boolean" required>
+  Enables the plugin. If set to `false`, the plugin's rules are not used even if the plugin binary is installed. This attribute is required in every plugin block.
+</ParamField>
+
+<ParamField path="source" type="string">
+  The source location to install the plugin from. Must be in `host/owner/repo` format, for example `github.com/terraform-linters/tflint-ruleset-aws`. Required when `version` is set.
+</ParamField>
+
+<ParamField path="version" type="string">
+  The plugin version to install. Do not prefix with `v` (use `0.4.0`, not `v0.4.0`). Version constraints such as `>= 0.3` are not supported — you must pin an exact version. Required when `source` is set.
+</ParamField>
+
+<ParamField path="signature" type="string" default="auto">
+  Controls how TFLint verifies the plugin release. Valid values are:
+
+  - `auto` (default) — prefer attestation when available, fall back to PGP
+  - `attestation` — require [GitHub artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds); not supported for private repositories
+  - `pgp` — require PGP signature verification using `signing_key`
+  - `none` — skip plugin signature verification
+</ParamField>
+
+<ParamField path="signing_key" type="string">
+  The PGP public key to use for signature verification. Used when `signature` is `pgp` or `auto`. Cannot be set when `signature` is `attestation` or `none`.
+</ParamField>
+
+## Plugin directory
+
+Plugins are installed under `~/.tflint.d/plugins` by default. If a `.tflint.d/plugins` directory already exists in your current working directory, TFLint uses that instead.
+
+Installed plugins are placed at `[plugin dir]/[source]/[version]/tflint-ruleset-[name]` (or `tflint-ruleset-[name].exe` on Windows).
+
+To use a custom plugin directory, set the [`plugin_dir` config option](/user-guide/config#plugin_dir) or the [`TFLINT_PLUGIN_DIR` environment variable](/user-guide/environment-variables).
+
+## Installing plugins with `tflint --init`
+
+<Steps>
+  <Step title="Declare the plugin in .tflint.hcl">
+    Add a `plugin` block with `source` and `version` set.
+
+    ```hcl
+    plugin "aws" {
+      enabled = true
+      version = "0.4.0"
+      source  = "github.com/terraform-linters/tflint-ruleset-aws"
+    }
+    ```
+  </Step>
+  <Step title="Run tflint --init">
+    TFLint downloads the plugin binary and verifies its signature.
+
+    ```console
+    $ tflint --init
+    Installing "aws" plugin...
+    Installed "aws" (source: github.com/terraform-linters/tflint-ruleset-aws, version: 0.4.0)
+    ```
+  </Step>
+  <Step title="Run tflint">
+    TFLint loads the installed plugin and applies its rules.
+
+    ```console
+    $ tflint
+    ```
+  </Step>
+</Steps>
+
+## Avoiding GitHub API rate limiting
+
+When you run `tflint --init`, TFLint calls the GitHub API to fetch release metadata. Unauthenticated requests are limited to **60 requests per hour per IP address**. In shared CI environments like GitHub Actions, you share this quota with other tenants and may hit rate limits even with infrequent runs.
+
+To authenticate and raise the limit to **5,000 requests per hour**, set the `GITHUB_TOKEN` environment variable. In GitHub Actions you can use the built-in token:
+
+```yaml
+- name: Run TFLint
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  run: tflint --init
+```
+
+<Tip>
+Cache the plugin directory in CI. TFLint only calls the GitHub API when the plugin is not already installed. The [setup-tflint action](https://github.com/terraform-linters/setup-tflint#usage) includes a caching example for GitHub Actions.
+</Tip>
+
+### Per-host tokens for GitHub Enterprise Server
+
+If you host plugins on GitHub Enterprise Server (GHES), you can set a host-specific token alongside `GITHUB_TOKEN`. The host-specific variable name uses the hostname normalized with Punycode: replace `.` with `_` and `-` with `__`.
+
+```hcl
+# Uses GITHUB_TOKEN
+plugin "foo" {
+  source = "github.com/org/tflint-ruleset-foo"
+}
+
+# Uses GITHUB_TOKEN_example_com first, falls back to GITHUB_TOKEN
+plugin "bar" {
+  source = "example.com/org/tflint-ruleset-bar"
+}
+```
+
+## Keeping plugins up to date
+
+[Renovate](https://docs.renovatebot.com/modules/manager/tflint-plugin/) supports TFLint plugins natively, letting you automate version updates through pull requests. This is the recommended approach for keeping rulesets current without manual tracking.
+
+## Enabling plugins from the command line
+
+You can enable a plugin without editing your config file by passing `--enable-plugin`:
+
+```bash
+tflint --enable-plugin=aws
+```
+
+This is equivalent to adding `plugin "aws" { enabled = true }` to your config file for that invocation. The plugin must already be installed in the plugin directory — `--enable-plugin` does not download or install plugins.
+
+## Manual installation
+
+For plugin development or plugins not published on GitHub, you can install a plugin binary manually. Omit `source` and `version` from the plugin block:
+
+```hcl
+plugin "foo" {
+  enabled = true
+}
+```
+
+With this configuration, TFLint looks for an executable named `tflint-ruleset-foo` (or `tflint-ruleset-foo.exe` on Windows) directly in the plugin directory. Place the binary there before running TFLint.
+
+<Warning>
+The binary name must exactly match the pattern `tflint-ruleset-[name]`. For the plugin block `plugin "foo" { ... }`, the binary must be named `tflint-ruleset-foo`.
+</Warning>
+
+## Bundled plugin
+
+[TFLint Ruleset for Terraform Language](https://github.com/terraform-linters/tflint-ruleset-terraform) is built directly into the TFLint binary — no installation required. It is enabled automatically with the `recommended` preset when you do not explicitly declare a `plugin "terraform"` block:
+
+```hcl
+# This is the implicit default when no "terraform" plugin block is declared
+plugin "terraform" {
+  enabled = true
+  preset  = "recommended"
+}
+```
+
+You can override the bundled plugin's behavior by adding an explicit `plugin "terraform"` block to your config. To use a specific version of tflint-ruleset-terraform instead of the bundled one, specify `source` and `version`:
+
+```hcl
+plugin "terraform" {
+  enabled = true
+  preset  = "recommended"
+
+  version = "0.1.0"
+  source  = "github.com/terraform-linters/tflint-ruleset-terraform"
+}
+```
+
+<Note>
+If you have tflint-ruleset-terraform manually installed in your plugin directory, the bundled plugin is not automatically enabled — the manually installed version takes precedence.
+</Note>
+
+## Official provider rulesets
+
+<CardGroup cols={2}>
+  <Card title="tflint-ruleset-aws" icon="aws" href="https://github.com/terraform-linters/tflint-ruleset-aws">
+    Rules for the AWS provider. Validates instance types, AMIs, and other AWS-specific resource arguments.
+  </Card>
+  <Card title="tflint-ruleset-azurerm" icon="microsoft" href="https://github.com/terraform-linters/tflint-ruleset-azurerm">
+    Rules for the AzureRM provider. Validates Azure resource configurations.
+  </Card>
+  <Card title="tflint-ruleset-google" icon="google" href="https://github.com/terraform-linters/tflint-ruleset-google">
+    Rules for the Google Cloud provider. Validates GCP resource configurations.
+  </Card>
+  <Card title="tflint-ruleset-terraform" icon="code" href="https://github.com/terraform-linters/tflint-ruleset-terraform">
+    Rules for Terraform language best practices. Bundled directly into TFLint.
+  </Card>
+</CardGroup>

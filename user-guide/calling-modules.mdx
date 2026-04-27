@@ -1,0 +1,101 @@
+---
+title: "Inspect Terraform module calls with TFLint"
+description: "Configure TFLint to evaluate Terraform module blocks and surface issues from input variables. Covers local, remote, and ignored modules with call-module-type."
+---
+
+TFLint can inspect not just your root module but also the [module calls](https://developer.hashicorp.com/terraform/language/modules/syntax#calling-a-child-module) within it. When TFLint encounters a `module` block, it evaluates the input variables you pass and surfaces any issues those values would cause inside the child module.
+
+## How module inspection works
+
+Consider a module that creates an `aws_instance` and receives `instance_type` as an input variable:
+
+```hcl
+module "aws_instance" {
+  source        = "./module"
+
+  ami           = "ami-b73b63a0"
+  instance_type = "t1.2xlarge"
+}
+```
+
+TFLint traces the passed value back to the rule that validates it and reports the issue against the caller:
+
+```console
+$ tflint
+1 issue(s) found:
+
+Error: instance_type is not a valid value (aws_instance_invalid_type)
+
+  on template.tf line 5:
+   5:   instance_type = "t1.2xlarge"
+
+Callers:
+   template.tf:5,19-31
+   module/instance.tf:5,19-36
+
+```
+
+The **Callers** section shows the full call chain — from the attribute in your root module through to the rule location in the child module.
+
+## Controlling which modules are called
+
+Use the `--call-module-type` flag to configure which module sources TFLint inspects.
+
+<Tabs>
+  <Tab title="Local only (default)">
+    By default, TFLint calls modules whose `source` is a relative path (e.g., `./module` or `../shared`):
+
+    ```bash
+    $ tflint
+    ```
+
+    This corresponds to `--call-module-type=local`.
+  </Tab>
+  <Tab title="All modules">
+    To inspect remote modules (registry, Git, etc.), you must first fetch them with `terraform init`, then pass `--call-module-type=all`:
+
+    ```bash
+    $ terraform init
+    $ tflint --call-module-type=all
+    ```
+
+    You can also set this in `.tflint.hcl` so you don't need the flag every time:
+
+    ```hcl
+    config {
+      call_module_type = "all"
+    }
+    ```
+  </Tab>
+  <Tab title="No modules">
+    To skip all module calls entirely:
+
+    ```bash
+    $ tflint --call-module-type=none
+    ```
+  </Tab>
+</Tabs>
+
+## Ignoring specific modules
+
+If you want to skip inspection for a particular module, use `--ignore-module` with the module's source path:
+
+```bash
+$ tflint --ignore-module=./module
+```
+
+You can pass `--ignore-module` multiple times to skip more than one module.
+
+## Caveats
+
+<AccordionGroup>
+  <Accordion title="Issues must trace back to a passed variable">
+    TFLint only surfaces issues from expressions inside a child module that reference a variable (`var.*`) passed from the caller. If a rule fires on a hardcoded value inside the module that has no relationship to any input variable, that issue is discarded. To catch all issues in a child module, inspect it directly as a root module.
+  </Accordion>
+  <Accordion title="Syntax rules should ignore child modules">
+    Rules that check syntax rather than content (for example, naming conventions or formatting rules) should be written to ignore child modules. Syntax issues are best caught when inspecting the module as a root module.
+  </Accordion>
+  <Accordion title="Calling vs. inspecting a module as root">
+    There is a meaningful difference between *calling* a module during a root-module inspection and *directly inspecting* that module as the root. When you call a module, only issues traceable to passed variables are reported. When you run TFLint against the module directory directly, all rules apply without restriction.
+  </Accordion>
+</AccordionGroup>

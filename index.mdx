@@ -1,133 +1,97 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "TFLint documentation"
+description: "TFLint is a pluggable Terraform linter. Catch invalid cloud provider configs, deprecated syntax, and naming violations before terraform plan runs."
 ---
 
-## Setting up
+TFLint is a pluggable linter for Terraform that catches configuration errors, enforces best practices, and warns about deprecated syntax before you run `terraform plan` or `terraform apply`. Every rule is delivered through a plugin, so you only enable what matters for your stack.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install TFLint on Linux, macOS, or Windows, or pull the Docker image.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first lint check and install a cloud provider ruleset in minutes.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Configuration" icon="gear" href="/user-guide/config">
+    Configure TFLint with a `.tflint.hcl` file — set output format, module handling, and more.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Plugins" icon="plug" href="/user-guide/plugins">
+    Install AWS, Azure, GCP, or custom rulesets with a single `tflint --init`.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why TFLint?
 
-Everything you need to create world-class documentation.
+Terraform validates syntax and resource schema, but it can't catch everything. TFLint fills the gaps by running static analysis against your `.tf` files without requiring cloud credentials or a running plan.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={2}>
+  <Card title="Cloud provider rules" icon="cloud" href="/user-guide/plugins">
+    Catch invalid EC2 instance types, unsupported Azure SKUs, and misconfigured GCP resources before deployment.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Terraform best practices" icon="check" href="/user-guide/compatibility">
+    Warn about unused declarations, deprecated syntax, and style violations enforced by the built-in Terraform ruleset.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Autofix support" icon="wand-magic-sparkles" href="/user-guide/autofix">
+    Let TFLint automatically fix common issues with `--fix`, saving time on repetitive corrections.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
+  <Card title="Editor integration" icon="code" href="/user-guide/editor-integration">
+    Use TFLint as a Language Server for real-time diagnostics in VS Code and other LSP-compatible editors.
   </Card>
-</Columns>
+</CardGroup>
 
-## Make your content agent ready
+## Getting started
 
-Make your docs work for humans and AI agents alike.
+<Steps>
+  <Step title="Install TFLint">
+    Choose your platform and install TFLint:
 
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
+    ```bash
+    # macOS
+    brew install tflint
 
-## Need inspiration?
+    # Linux
+    curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    # Windows (Chocolatey)
+    choco install tflint
+    ```
+  </Step>
+  <Step title="Configure a ruleset">
+    Create a `.tflint.hcl` file in your Terraform directory. The built-in Terraform ruleset is enabled by default:
+
+    ```hcl .tflint.hcl
+    plugin "terraform" {
+      enabled = true
+      preset  = "recommended"
+    }
+    ```
+
+    To add an AWS, Azure, or GCP ruleset, declare the plugin and run `tflint --init`.
+  </Step>
+  <Step title="Run TFLint">
+    Run TFLint from your Terraform module directory:
+
+    ```bash
+    tflint
+    ```
+
+    Use `--recursive` to lint all modules in a directory tree, or `--chdir` to target a specific directory.
+  </Step>
+</Steps>
+
+## Explore the documentation
+
+<CardGroup cols={2}>
+  <Card title="Working directory options" icon="folder-open" href="/user-guide/working-directory">
+    Learn how `--chdir` and `--recursive` work for multi-module repositories.
+  </Card>
+  <Card title="Suppressing rules" icon="eye-slash" href="/user-guide/annotations">
+    Use `# tflint-ignore` comments to suppress specific rules on individual lines or files.
+  </Card>
+  <Card title="CI integration" icon="circle-check" href="/user-guide/ci-integration">
+    Set up TFLint in GitHub Actions, GitLab CI, and other CI systems.
+  </Card>
+  <Card title="Write your own plugin" icon="wrench" href="/developer-guide/plugins">
+    Build a custom ruleset plugin using the TFLint Plugin SDK.
+  </Card>
+</CardGroup>

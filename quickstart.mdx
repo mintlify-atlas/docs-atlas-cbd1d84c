@@ -1,81 +1,211 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with TFLint in minutes"
+description: "Install TFLint, create a .tflint.hcl config file, and run your first lint check against a Terraform module — including installing a cloud provider plugin."
 ---
 
-## Get started in three steps
+This guide walks you through a complete TFLint workflow: installing the tool, writing a configuration file, installing plugins, and running a lint check. By the end you will have TFLint running against your Terraform code with both the bundled Terraform ruleset and an AWS plugin enabled.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Install TFLint">
+    Install TFLint for your platform. If you have already installed TFLint, skip to the next step.
 
-### Step 1: Set up your local environment
+    <Tabs>
+      <Tab title="macOS">
+        ```bash
+        brew install tflint
+        ```
+      </Tab>
+      <Tab title="Linux">
+        ```bash
+        curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+        ```
+      </Tab>
+      <Tab title="Windows">
+        ```cmd
+        choco install tflint
+        ```
+      </Tab>
+    </Tabs>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+    Confirm the installation:
 
-### Step 2: Deploy your changes
+    ```bash
+    tflint -v
+    ```
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```console
+    TFLint version 0.53.0
+    + ruleset.terraform (0.X.Y, bundled)
+    ```
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    See the [installation guide](/installation) for Docker, GitHub Actions, and manual installation options.
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Create a .tflint.hcl config file">
+    TFLint reads its configuration from `.tflint.hcl` in the current directory. Create this file in your Terraform module directory.
 
-### Step 3: Go live
+    The bundled Terraform ruleset is enabled automatically even without a config file, but declaring it explicitly lets you control the preset and share the config in version control:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```hcl
+    plugin "terraform" {
+      enabled = true
+      preset  = "recommended"
+    }
+    ```
+
+    The `recommended` preset enables rules for deprecated syntax, unused declarations, and common style violations. You can also use `all` to enable every available rule in the ruleset.
+
+    <Note>TFLint looks for `.tflint.hcl` in the current directory by default. Use `--config` to specify a different path.</Note>
+  </Step>
+
+  <Step title="Run tflint --init">
+    If your config declares plugins with a `source` and `version`, install them before linting:
+
+    ```bash
+    tflint --init
+    ```
+
+    For a config that only uses the bundled `terraform` plugin, `--init` is a no-op. It is safe to run in all cases and is good practice to include in CI pipelines.
+  </Step>
+
+  <Step title="Run your first lint check">
+    Run TFLint from the directory containing your `.tf` files:
+
+    ```bash
+    tflint
+    ```
+
+    If no issues are found:
+
+    ```console
+    $ tflint
+    $
+    ```
+
+    If issues are found, TFLint prints them with file paths and line numbers:
+
+    ```console
+    $ tflint
+    1 issue(s) found:
+
+    Warning: [Fixable] Single line comments should begin with # (terraform_comment_syntax)
+
+      on main.tf line 1:
+       1: // locals values
+       2: locals {
+
+    ```
+
+    Issues marked `[Fixable]` can be resolved automatically with `tflint --fix`.
+  </Step>
+
+  <Step title="Add a cloud provider plugin">
+    To catch provider-specific errors — such as invalid EC2 instance types — add a cloud provider plugin to `.tflint.hcl` and re-run `--init`.
+
+    The following example adds the AWS ruleset:
+
+    ```hcl
+    plugin "terraform" {
+      enabled = true
+      preset  = "recommended"
+    }
+
+    plugin "aws" {
+      enabled = true
+      version = "0.38.0"
+      source  = "github.com/terraform-linters/tflint-ruleset-aws"
+    }
+    ```
+
+    Install the plugin:
+
+    ```bash
+    tflint --init
+    ```
+
+    ```console
+    Installing "aws" plugin...
+    Installed "aws" (source: github.com/terraform-linters/tflint-ruleset-aws, version: 0.38.0)
+    ```
+
+    Verify the plugin is loaded:
+
+    ```bash
+    tflint -v
+    ```
+
+    ```console
+    TFLint version 0.53.0
+    + ruleset.terraform (0.X.Y, bundled)
+    + ruleset.aws (0.38.0)
+    ```
+
+    Plugins are installed to `~/.tflint.d/plugins` by default. Use the `TFLINT_PLUGIN_DIR` environment variable to override this path.
+
+    <Tip>For Azure, use `tflint-ruleset-azurerm` from `github.com/terraform-linters/tflint-ruleset-azurerm`. For GCP, use `tflint-ruleset-google` from `github.com/terraform-linters/tflint-ruleset-google`.</Tip>
+  </Step>
+</Steps>
+
+## CLI reference
+
+The full `tflint --help` output:
+
+```console
+Usage:
+  tflint --chdir=DIR/--recursive [OPTIONS]
+
+Application Options:
+  -v, --version                                                 Print TFLint version
+      --init                                                    Install plugins
+      --langserver                                              Start language server
+  -f, --format=[default|json|checkstyle|junit|compact|sarif]    Output format
+  -c, --config=FILE                                             Config file name (default: .tflint.hcl)
+      --ignore-module=SOURCE                                    Ignore module sources
+      --enable-rule=RULE_NAME                                   Enable rules from the command line
+      --disable-rule=RULE_NAME                                  Disable rules from the command line
+      --only=RULE_NAME                                          Enable only this rule, disabling all other defaults
+      --enable-plugin=PLUGIN_NAME                               Enable plugins from the command line
+      --var-file=FILE                                           Terraform variable file name
+      --var='foo=bar'                                           Set a Terraform variable
+      --call-module-type=[all|local|none]                       Types of module to call (default: local)
+      --chdir=DIR                                               Switch to a different working directory before executing the command
+      --recursive                                               Run command in each directory recursively
+      --filter=FILE                                             Filter issues by file names or globs
+      --force                                                   Return zero exit status even if issues found
+      --minimum-failure-severity=[error|warning|notice]         Sets minimum severity level for exiting with a non-zero error code
+      --color                                                   Enable colorized output
+      --no-color                                                Disable colorized output
+      --fix                                                     Fix issues automatically
+      --no-parallel-runners                                     Disable per-runner parallelism
+      --max-workers=N                                           Set maximum number of workers in recursive inspection (default: number of CPUs)
+
+Help Options:
+  -h, --help                                                    Show this help message
+```
+
+## Debugging
+
+If TFLint is not behaving as expected, enable debug logging with the `TFLINT_LOG` environment variable:
+
+```bash
+TFLINT_LOG=debug tflint
+```
+
+This prints detailed logs including which rules are evaluated and how variable expressions are resolved.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Configure TFLint" icon="gear" href="/user-guide/config">
+    Learn all available config file options including output format, module call behaviour, and plugin directory.
+  </Card>
+  <Card title="Configure plugins" icon="plug" href="/user-guide/plugins">
+    Pin plugin versions, authenticate against GitHub for CI rate limits, and set up Renovate for automated updates.
+  </Card>
+  <Card title="Autofix" icon="wand-magic-sparkles" href="/user-guide/autofix">
+    Understand which rules support autofix and how `--fix` rewrites your Terraform files.
+  </Card>
+  <Card title="Editor integration" icon="code" href="/user-guide/editor-integration">
+    Run TFLint as a Language Server for real-time diagnostics in VS Code and other editors.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

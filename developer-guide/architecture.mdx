@@ -1,0 +1,189 @@
+---
+title: "TFLint architecture and inspection flow"
+description: "Understand how TFLint's pluggable core, gRPC plugin system, and terraform package work together to inspect Terraform configurations statically."
+---
+
+TFLint ships with no built-in lint rules. Every rule lives in a plugin — a separate binary that TFLint launches as a subprocess and communicates with over gRPC. Understanding this separation is the foundation for contributing to TFLint or building your own plugin. The host process (TFLint) and each plugin act as both gRPC server and client simultaneously, which gives the system its flexibility while keeping concerns cleanly separated.
+
+## Dual server/client relationship
+
+Because both sides of the connection can initiate requests, the communication pattern is bidirectional:
+
+- **Plugin (client) → Host (server):** The plugin requests Terraform config data (for example, the attributes of `aws_instance.main`), asks the host to evaluate expressions (for example, `var.foo`), and emits issues back to the host for storage.
+- **Host (client) → Plugin (server):** TFLint sends the plugin configuration declared in `.tflint.hcl` and then requests that the plugin run its inspection.
+
+The plugin system is implemented by the [TFLint plugin SDK](https://github.com/terraform-linters/tflint-plugin-sdk), which contains all `.proto` definitions and the detailed gRPC server/client implementation.
+
+## Inspection flow
+
+The following diagram shows the full flow from the moment you run `tflint` to the moment results are printed:
+
+```mermaid
+flowchart TB
+  CLI["CLI\n(cmd package)"]-->configLoad["Load TFLint config\n(tflint.LoadConfig)"]
+  configLoad-->tfLoad["Load Terraform config\n(terraform.LoadConfig)"]
+  tfLoad-->discoverPlugin["Discover plugins\n(plugin.Discovery)"]
+  discoverPlugin-->launchPlugin["Launch plugin processes\n(go-plugin)"]
+  launchPlugin-->startRulesetServer["Start RuleSet gRPC server\n(go-plugin)"]
+  launchPlugin-->applyPluginConfig["Apply configs to plugins\n(ruleset.ApplyConfig)"]
+  applyPluginConfig-->requestCheck["Request inspection to plugins\n(ruleset.Check)"]
+  requestCheck-->startRunnerServer["Start Runner gRPC server\n(tflint-plugin-sdk)"]
+  requestCheck-->printIssues["Print issues\n(formatter.Print)"]
+  subgraph goroutine
+    startRunnerServer-->respondTerraformConfig["Respond to requests for Terraform config\n(plugin.GRPCServer)"]
+    respondTerraformConfig-->saveIssues["Save issues emitted by plugins\n(plugin.GRPCServer)"]
+  end
+  subgraph plugin
+    startRulesetServer-->appliedPluginConfig["Apply plugin config sent from TFLint\n(tflint-plugin-sdk)"]
+    appliedPluginConfig-->respondCheck["Respond to inspection request\n(tflint-plugin-sdk)"]
+    respondCheck-->runInspection["Run inspection on each rule\n(tflint-plugin-sdk)"]
+    runInspection-->requestTerraformConfig["Request to get Terraform config\n(tflint-plugin-sdk)"]
+    requestTerraformConfig-->requestEmitIssue["Emit issues to TFLint\n(tflint-plugin-sdk)"]
+  end
+  requestEmitIssue-->printIssues
+  saveIssues-->printIssues
+```
+
+<Steps>
+  <Step title="CLI entry point (cmd package)">
+    The user runs `tflint`. The `cmd` package parses CLI flags and arguments into a `cmd.Option`, which is converted to `tflint.Config` and merged with the config file. Depending on the flags, it can run an inspection, initialize TFLint (install plugins), start the language server, print version information, or run the bundled plugin for internal use.
+  </Step>
+  <Step title="Load TFLint config (tflint.LoadConfig)">
+    The `tflint` package reads `.tflint.hcl` and returns a `tflint.Config` that drives the remaining steps. This package also handles annotation parsing (`# tflint-ignore` comments).
+  </Step>
+  <Step title="Load Terraform config (terraform.LoadConfig)">
+    The `terraform` package reads all `*.tf` files in the working directory and returns a `terraform.Config`. The structures mirror Terraform core as closely as possible. See [the terraform package design](#the-design-of-the-terraform-package) below for details.
+  </Step>
+  <Step title="Discover plugins (plugin.Discovery)">
+    The `plugin` package scans for installed plugin binaries and prepares to launch them. Discovery, installation, and the gRPC server implementation all live here.
+  </Step>
+  <Step title="Launch plugin processes (go-plugin)">
+    [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin) launches each plugin binary as a subprocess. The plugin starts a gRPC server called the **RuleSet server**, whose behavior is defined by the plugin developer.
+  </Step>
+  <Step title="Apply configs to plugins (ruleset.ApplyConfig)">
+    `plugin.Discovery` returns a client for each RuleSet server. TFLint calls `ApplyConfig` on each client to send the plugin-specific configuration from `.tflint.hcl` to the plugin.
+  </Step>
+  <Step title="Request inspection (ruleset.Check)">
+    TFLint calls `Check` on each plugin. The plugin now needs access to `terraform.Config` (for example, via `runner.GetResourceContent`). To serve these requests, TFLint starts a second gRPC server — the **Runner server** — in a goroutine, and passes a corresponding client to the plugin.
+  </Step>
+  <Step title="Runner server responds to plugin requests">
+    Running concurrently in a goroutine, the Runner server (implemented in the `plugin` package as `plugin.GRPCServer`) handles the plugin's requests: it returns Terraform resource data, evaluates expressions, and collects issues emitted via `runner.EmitIssue`.
+  </Step>
+  <Step title="Print issues (formatter.Print)">
+    Once inspection finishes, the `formatter` package outputs the collected issues in the requested format: default human-readable, JSON, or SARIF.
+  </Step>
+</Steps>
+
+### Inspection sequence
+
+The following sequence diagram shows how the host, the RuleSet server inside the plugin, and the Runner server goroutine interact during a single inspection:
+
+```mermaid
+sequenceDiagram
+  participant TFLint as TFLint (host)
+  participant RuleSet as RuleSet (plugin)
+  participant Runner as Runner (host goroutine)
+  TFLint->>RuleSet: Start server
+  TFLint->>RuleSet: Apply plugin configs
+  TFLint->>Runner: Start server
+  TFLint->>RuleSet: Request to run inspection
+  RuleSet->>Runner: Request to get Terraform configs
+  Runner-->>RuleSet: Return resources/modules
+  RuleSet->>Runner: Request to evaluate expressions
+  Runner-->>RuleSet: Return evaluated values
+  RuleSet->>Runner: Emit issues
+  RuleSet-->>TFLint: End of inspection
+  Runner-->>TFLint: Return issues
+```
+
+## Package roles
+
+<AccordionGroup>
+  <Accordion title="cmd — CLI entry point">
+    The [`cmd` package](https://github.com/terraform-linters/tflint/tree/master/cmd) is the entry point of the CLI. `cmd.CLI` holds references to stdout and stderr and prints results to the screen.
+
+    Key files: `cli.go`, `option.go`, `inspect.go`, `init.go`, `langserver.go`, `version.go`, `bundled_plugin.go`.
+
+    Responsibilities:
+    - Parse CLI flags and arguments into `cmd.Option`
+    - Convert `cmd.Option` to `tflint.Config` and merge with the config file
+    - Dispatch to the correct subcommand (inspect, init, language server, version)
+  </Accordion>
+  <Accordion title="tflint — config and annotation handling">
+    The [`tflint` package](https://github.com/terraform-linters/tflint/tree/master/tflint) provides core TFLint features that are not specific to Terraform parsing or plugin communication.
+
+    Key files: `config.go`, `annotation.go`, `runner.go`, `issue.go`, `module_variable.go`.
+
+    Responsibilities:
+    - Load and parse `.tflint.hcl` into `tflint.Config`
+    - Parse `# tflint-ignore` annotations in Terraform files
+    - Define `tflint.Issue` and the runner interface used by the bundled plugin
+  </Accordion>
+  <Accordion title="terraform — Terraform config parser and evaluator">
+    The [`terraform` package](https://github.com/terraform-linters/tflint/tree/master/terraform) is a fork of `github.com/hashicorp/terraform/internal`. It is responsible for all Terraform semantics: parsing `*.tf` files, evaluating expressions, loading modules, and processing variable definitions from `*.tfvars` files.
+
+    This package is the largest divergence from a naive linter approach. See [the terraform package design](#the-design-of-the-terraform-package) below for a full explanation.
+  </Accordion>
+  <Accordion title="plugin — gRPC server, installation, and discovery">
+    The [`plugin` package](https://github.com/terraform-linters/tflint/tree/master/plugin) owns everything related to the plugin lifecycle.
+
+    Key files: `discovery.go`, `install.go`, `server.go`, `plugin.go`, `checksum.go`, `signature.go`.
+
+    Responsibilities:
+    - Discover installed plugin binaries
+    - Install plugins from the Terraform registry (with checksum and signature verification)
+    - Implement `plugin.GRPCServer` — the Runner server that answers plugin requests for Terraform config data
+    - Manage plugin versioning
+  </Accordion>
+  <Accordion title="formatter — issue output">
+    The [`formatter` package](https://github.com/terraform-linters/tflint/tree/master/formatter) receives the collected issues and renders them.
+
+    Supported formats:
+    - **Default** — human-readable terminal output with color
+    - **JSON** — machine-readable structured output
+    - **Checkstyle** — XML format for Jenkins and similar CI tools
+    - **JUnit** — XML test-report format for CI test-result reporters
+    - **Compact** — concise single-line output for terminal review
+    - **SARIF** — Static Analysis Results Interchange Format, compatible with GitHub Code Scanning
+  </Accordion>
+</AccordionGroup>
+
+## The design of the `terraform` package
+
+The `terraform` package is a fork of Terraform's internal packages adapted specifically for static analysis. The following diagram shows its internal component dependencies:
+
+```mermaid
+flowchart TB
+  files["Terraform config files\n(*.tf)"]-->parser["Language parser\n(terraform.Parser)"]
+  subgraph child module
+    modFiles["Terraform config files\n(*.tf)"]-->modParser["Language parser\n(terraform.Parser)"]
+  end
+  modParser-->modWalker["Module walker\n(terraform.ModuleWalker)"]
+  parser-- terraform.Module -->loader["Config loader\n(terraform.LoadConfig)"]
+  modWalker-- terraform.Module -->loader
+  loader-- terraform.Config -->gatherVars["Gather variables\n(terraform.VariableValues)"]
+  valuesFile["Variable definitions files\n(*.tfvars)"]-- terraform.InputValues -->gatherVars
+  cliFlag["CLI flags\n(--var)"]-- terraform.InputValues -->gatherVars
+  gatherVars-- cty.Value -->evaluator["Evaluator\n(terraform.Evaluator)"]
+  loader-- terraform.Config -->evaluator
+```
+
+### HCL and cty
+
+The Terraform language is built on two libraries: [HCL](https://github.com/hashicorp/hcl) for parsing and [cty](https://github.com/zclconf/go-cty) for the type system. TFLint uses the same libraries directly, which gives it high compatibility with Terraform's language semantics.
+
+### Differences from Terraform
+
+The fundamental architecture mirrors Terraform core. The most important difference is that `terraform.Evaluator` in TFLint is **state-independent** — it does not require a `terraform.State` object.
+
+State is produced only by `terraform plan` or `terraform apply`, so it is never available during static analysis. TFLint handles this the same way Terraform handles first-time planning: by treating any value that cannot be determined statically as an [unknown value](https://github.com/zclconf/go-cty). Dynamic values that depend on remote state are always unknown during inspection.
+
+This design also means TFLint inherits Terraform's ability to handle future language extensions without major rework.
+
+### Lazy schema evaluation
+
+Terraform decodes HCL bodies against a strict predefined schema. This works well for Terraform itself but would make TFLint brittle across different Terraform versions.
+
+Instead, `terraform.Module` decodes only the minimal structure it needs (for example, the `terraform.Variable` or `terraform.Resource` envelope). The native `hcl.File` is retained, and attribute bodies are decoded against the schema provided by the requesting rule at inspection time. This **lazy schema evaluation** means TFLint does not need to know the full schema of every resource type ahead of time.
+
+As a consequence, meta-arguments such as `for_each`, `count`, and `dynamic` blocks are handled differently from Terraform. Rather than being pre-expanded during config loading, they are expanded as `hcl.Body` extensions at the moment a rule requests the relevant schema.

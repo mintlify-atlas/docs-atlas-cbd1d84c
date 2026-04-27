@@ -1,0 +1,129 @@
+---
+title: "TFLint environment variables reference"
+description: "Reference for all TFLint environment variables: logging, config paths, plugin directory, GitHub tokens, and Terraform compatibility vars."
+---
+
+TFLint reads a set of environment variables to control its behavior without requiring CLI flags or changes to your config file. These variables are particularly useful in CI/CD pipelines where you want consistent behavior across runs without modifying committed configuration files.
+
+## TFLint-specific variables
+
+### `TFLINT_LOG`
+
+Enables debug logging to stderr. Set this variable to any non-empty value to activate log output. The logs include config loading decisions, plugin initialization, and rule evaluation steps — useful when diagnosing unexpected behavior.
+
+```bash
+TFLINT_LOG=debug tflint
+```
+
+### `TFLINT_CONFIG_FILE`
+
+Sets the path to the TFLint configuration file. When this variable is set, TFLint loads the specified file and skips its normal file discovery (current directory, then home directory). This is useful for sharing a single config across multiple Terraform modules without placing the file in each directory.
+
+```bash
+TFLINT_CONFIG_FILE=/shared/.tflint.hcl tflint
+```
+
+<Note>
+If the file specified by `TFLINT_CONFIG_FILE` does not exist, TFLint returns an error rather than falling back to the default discovery path.
+</Note>
+
+### `TFLINT_PLUGIN_DIR`
+
+Overrides the plugin directory. By default, TFLint installs and loads plugins from `~/.tflint.d/plugins` (or `./.tflint.d/plugins` if present). Set this variable to use a different location, for example a project-local or CI cache directory.
+
+```bash
+TFLINT_PLUGIN_DIR=/opt/tflint/plugins tflint
+```
+
+This variable can also be set via the [`plugin_dir`](/user-guide/config#plugin_dir) option in your config file.
+
+### `TFLINT_DISABLE_VERSION_CHECK`
+
+Disables the version update notification that appears when you run `tflint --version`. Set to `1` to suppress the notification. This is useful in automated environments where the notification would add noise to logs.
+
+```bash
+TFLINT_DISABLE_VERSION_CHECK=1 tflint --version
+```
+
+### `TFLINT_EXPERIMENTAL`
+
+Enables experimental features in TFLint. Experimental features are subject to change or removal without notice. Set to any non-empty value to opt in.
+
+```bash
+TFLINT_EXPERIMENTAL=1 tflint
+```
+
+<Warning>
+Experimental features are not covered by TFLint's stability guarantees. Do not rely on them in production workflows without accepting the risk of breaking changes.
+</Warning>
+
+## GitHub API variables
+
+### `GITHUB_TOKEN`
+
+Provides an authenticated GitHub token for API requests made during plugin installation (`tflint --init`). Without authentication, GitHub limits requests to 60 per hour per IP address. With a valid token, the limit increases to 5,000 requests per hour.
+
+```bash
+GITHUB_TOKEN=ghp_xxxxxxxxxxxx tflint --init
+```
+
+In GitHub Actions, the built-in `GITHUB_TOKEN` secret is automatically available:
+
+```yaml
+- name: Initialize TFLint
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  run: tflint --init
+```
+
+No special scopes are required on the token — a basic personal access token is sufficient. See [avoiding rate limiting](/user-guide/plugins#avoiding-github-api-rate-limiting) for more details.
+
+For plugins hosted on GitHub Enterprise Server, you can set a host-specific token instead of (or alongside) `GITHUB_TOKEN`. The variable name is derived from the hostname by replacing `.` with `_` and `-` with `__`. For example, `example.com` becomes `GITHUB_TOKEN_example_com`. The host-specific token takes precedence; `GITHUB_TOKEN` is used as a fallback.
+
+## Terraform compatibility variables
+
+TFLint supports a subset of Terraform's environment variables to ease integration with existing Terraform workflows.
+
+### `TF_VAR_name`
+
+Sets a Terraform variable value, where `name` is the variable name. Works the same way as in Terraform itself and is an alternative to using `--var` on the CLI or `variables` in the config file.
+
+```bash
+TF_VAR_region=us-east-1 tflint
+```
+
+See [compatibility with Terraform](/user-guide/compatibility) for full details.
+
+### `TF_DATA_DIR`
+
+Specifies the directory where Terraform stores its working data (the `.terraform` directory). TFLint reads this directory to resolve module sources and provider metadata. Defaults to `.terraform` in the current directory.
+
+```bash
+TF_DATA_DIR=/tmp/terraform-data tflint
+```
+
+See [compatibility with Terraform](/user-guide/compatibility) for full details.
+
+### `TF_WORKSPACE`
+
+Sets the active Terraform workspace. TFLint uses this when evaluating workspace-aware expressions in your configuration.
+
+```bash
+TF_WORKSPACE=staging tflint
+```
+
+See [compatibility with Terraform](/user-guide/compatibility) for full details.
+
+## Summary
+
+| Variable | Description |
+|---|---|
+| `TFLINT_LOG` | Enable debug logging to stderr |
+| `TFLINT_CONFIG_FILE` | Path to the TFLint config file |
+| `TFLINT_PLUGIN_DIR` | Plugin installation and lookup directory |
+| `TFLINT_DISABLE_VERSION_CHECK` | Set to `1` to suppress version update notifications |
+| `TFLINT_EXPERIMENTAL` | Enable experimental features |
+| `GITHUB_TOKEN` | GitHub token for authenticated API requests (5,000 req/hr) |
+| `TF_VAR_name` | Set a Terraform variable by name |
+| `TF_DATA_DIR` | Path to the `.terraform` data directory |
+| `TF_WORKSPACE` | Active Terraform workspace name |

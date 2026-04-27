@@ -1,0 +1,88 @@
+---
+title: "What is TFLint? Pluggable Terraform linting"
+description: "TFLint is a pluggable linter for Terraform that catches cloud provider errors, enforces best practices, and warns about deprecated syntax before deployment."
+---
+
+TFLint is a framework for statically analysing Terraform configurations. Rather than bundling every rule into a single binary, TFLint delivers all its functionality through plugins — you declare the plugins you want, run `tflint --init`, and the tool installs and runs only the rulesets relevant to your stack.
+
+## What TFLint catches
+
+TFLint fills gaps that `terraform validate` leaves behind. Terraform can verify syntax and basic schema conformance, but it cannot catch invalid resource configurations without contacting a cloud API. TFLint runs entirely offline and checks for:
+
+- **Invalid cloud provider resources** — for example, EC2 instance types that do not exist, Azure VM SKUs that are unavailable in a region, or GCP machine types that have been retired.
+- **Deprecated syntax** — Terraform language constructs that still parse but are scheduled for removal.
+- **Unused declarations** — variables, locals, and outputs that are declared but never referenced.
+- **Best practices and naming conventions** — enforced by configurable rule presets.
+
+## Plugin architecture
+
+Every rule in TFLint is shipped in a plugin, not in the core binary. The core tool handles configuration loading, module evaluation, plugin lifecycle management, and output formatting. This separation keeps the binary small and lets you enable exactly the rules your team needs.
+
+Plugins are declared in `.tflint.hcl` and installed automatically:
+
+```hcl
+plugin "aws" {
+  enabled = true
+  version = "0.38.0"
+  source  = "github.com/terraform-linters/tflint-ruleset-aws"
+}
+```
+
+You can discover community plugins on GitHub via the [`tflint-ruleset`](https://github.com/topics/tflint-ruleset) topic.
+
+## The bundled Terraform ruleset
+
+One plugin ships inside the TFLint binary itself: [tflint-ruleset-terraform](https://github.com/terraform-linters/tflint-ruleset-terraform). Because it is bundled, you do not need to install it separately. It is enabled by default with the `recommended` preset, which covers deprecated syntax, unused declarations, and common style violations.
+
+You can customise or disable it in `.tflint.hcl`:
+
+```hcl
+plugin "terraform" {
+  enabled = true
+  preset  = "recommended"
+}
+```
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Cloud provider rules" icon="cloud" href="/installation">
+    Plugins for AWS, Azure, and GCP catch invalid resource configurations — instance types, SKUs, machine types — without requiring cloud credentials.
+  </Card>
+  <Card title="Terraform best practices" icon="check" href="/user-guide/plugins">
+    The bundled Terraform ruleset warns about deprecated syntax, unused variables, and style violations enforced by configurable presets.
+  </Card>
+  <Card title="Autofix" icon="wand-magic-sparkles" href="/user-guide/autofix">
+    Run `tflint --fix` to automatically resolve supported issues. Fixable rules are clearly labelled in the output.
+  </Card>
+  <Card title="Language Server Protocol" icon="code" href="/user-guide/editor-integration">
+    Start TFLint as an LSP server with `--langserver` to get real-time diagnostics in VS Code and any LSP-compatible editor.
+  </Card>
+  <Card title="Recursive inspection" icon="folder-tree" href="/user-guide/working-directory">
+    Use `--recursive` to lint every Terraform module in a directory tree, or `--chdir` to target a specific directory.
+  </Card>
+  <Card title="Flexible output formats" icon="file-lines" href="/user-guide/config">
+    Choose from `default`, `json`, `checkstyle`, `junit`, `compact`, or `sarif` output to integrate with any CI system.
+  </Card>
+</CardGroup>
+
+## Available cloud provider plugins
+
+| Plugin | Repository |
+|--------|-----------|
+| Amazon Web Services | [tflint-ruleset-aws](https://github.com/terraform-linters/tflint-ruleset-aws) |
+| Microsoft Azure | [tflint-ruleset-azurerm](https://github.com/terraform-linters/tflint-ruleset-azurerm) |
+| Google Cloud Platform | [tflint-ruleset-google](https://github.com/terraform-linters/tflint-ruleset-google) |
+
+Each plugin is versioned independently and installed via `tflint --init`, so you can pin to a specific version and update on your own schedule.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Install TFLint" icon="download" href="/installation">
+    Install via Homebrew, Chocolatey, a bash script, Docker, or manually from GitHub releases.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Create a config file, install a plugin, and run your first lint check in a few minutes.
+  </Card>
+</CardGroup>

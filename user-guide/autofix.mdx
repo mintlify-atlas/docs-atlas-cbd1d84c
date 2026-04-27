@@ -1,0 +1,50 @@
+---
+title: "Auto-fix Terraform issues with TFLint"
+description: "Run TFLint with --fix to automatically correct fixable issues in place, and learn which rules support autofix and how file formatting is affected."
+---
+
+Some issues reported by TFLint can be resolved automatically without you editing files by hand. When a rule supports autofix, TFLint marks the issue as **[Fixable]** in its output and can correct it for you when you pass the `--fix` flag.
+
+## Identifying fixable issues
+
+Run TFLint normally to see which issues are fixable before committing to any changes. Fixable issues are labeled `[Fixable]` in the output:
+
+```console
+$ tflint
+1 issue(s) found:
+
+Warning: [Fixable] Single line comments should begin with # (terraform_comment_syntax)
+
+  on main.tf line 1:
+   1: // locals values
+   2: locals {
+
+```
+
+## Applying fixes
+
+Re-run with `--fix` to apply all fixable corrections automatically:
+
+```console
+$ tflint --fix
+1 issue(s) found:
+
+Warning: [Fixed] Single line comments should begin with # (terraform_comment_syntax)
+
+  on main.tf line 1:
+   1: // locals values
+   2: locals {
+
+```
+
+Issues that were fixed are relabeled `[Fixed]` in the output. Any remaining issues that are not auto-fixable still appear as normal warnings or errors.
+
+## What to expect from autofix
+
+<Warning>
+Not all issues are fixable. Autofix is opt-in at the rule level — the rule itself must implement the fix logic. If a rule does not support autofix, passing `--fix` has no effect on its issues.
+</Warning>
+
+<Note>
+When autofix is applied, TFLint reformats the **entire file**, not just the affected lines. Unrelated ranges in the same file may change as a result. Review the diff after running `--fix` before committing.
+</Note>

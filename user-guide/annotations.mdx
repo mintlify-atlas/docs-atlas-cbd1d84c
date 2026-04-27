@@ -1,0 +1,153 @@
+---
+title: "Suppress TFLint rules with annotations"
+description: "Use tflint-ignore and tflint-ignore-file comment annotations to suppress specific rules on individual lines or entire files, including JSON support."
+---
+
+Sometimes a rule fires on code that you intentionally wrote that way — a new instance type TFLint doesn't know about yet, or a pattern your team has approved. Annotations let you suppress those issues in-place without disabling the rule globally. Annotations work only on *issues* emitted from fully valid, parseable Terraform; they cannot suppress *errors*.
+
+## Suppressing issues on a line
+
+Place a `tflint-ignore` comment on the line immediately *before* the line that triggers the issue:
+
+```hcl
+resource "aws_instance" "foo" {
+    # tflint-ignore: aws_instance_invalid_type
+    instance_type = "t1.2xlarge"
+}
+```
+
+### Suppressing multiple rules at once
+
+Specify a comma-separated list of rule names to suppress several rules with a single annotation:
+
+```hcl
+resource "aws_instance" "foo" {
+    # tflint-ignore: aws_instance_invalid_type, other_rule
+    instance_type = "t1.2xlarge"
+}
+```
+
+### Suppressing all rules
+
+Use the `all` keyword to ignore every rule for that line:
+
+```hcl
+resource "aws_instance" "foo" {
+    # tflint-ignore: all
+    instance_type = "t1.2xlarge"
+}
+```
+
+### Adding a reason
+
+It is good practice to explain *why* you are suppressing a rule, especially for temporary suppressions. You can add a reason on the line before the annotation:
+
+```hcl
+resource "aws_instance" "foo" {
+    # This instance type is new and TFLint doesn't know about it yet
+    # tflint-ignore: aws_instance_invalid_type
+    instance_type = "t10.2xlarge"
+}
+```
+
+Or inline on the same annotation line:
+
+```hcl
+resource "aws_instance" "foo" {
+  # tflint-ignore: aws_instance_invalid_type # too new for TFLint
+  instance_type = "t10.2xlarge"
+}
+```
+
+### Comment style
+
+The `//` comment style is also accepted, but Terraform's own style guide recommends `#`:
+
+```hcl
+resource "aws_instance" "foo" {
+  // tflint-ignore: aws_instance_invalid_type // too new for TFLint
+  instance_type = "t10.2xlarge"
+}
+```
+
+## Suppressing rules for an entire file
+
+To disable a rule for every occurrence in a file, add a `tflint-ignore-file` annotation at the **top of the file**:
+
+```hcl
+# tflint-ignore-file: aws_instance_invalid_type
+
+resource "aws_instance" "foo" {
+  instance_type = "t1.2xlarge"
+}
+```
+
+<Warning>
+`tflint-ignore-file` is only valid as the very first content in a file. Placing it inside a block or on a non-top-level line results in an error.
+
+```hcl
+# This will NOT work — annotation is inside a block
+resource "aws_instance" "foo" {
+  # tflint-ignore-file: aws_instance_invalid_type
+  instance_type = "t1.2xlarge"
+}
+```
+
+```hcl
+# This will NOT work — annotation is on a non-leading line
+resource "aws_instance" "foo" { # tflint-ignore-file: aws_instance_invalid_type
+  instance_type = "t1.2xlarge"
+}
+```
+</Warning>
+
+## JSON files
+
+Terraform's JSON syntax does not support inline comments, but TFLint supports `tflint-ignore-file` through the top-level [comment property](https://developer.hashicorp.com/terraform/language/syntax/json#comment-properties):
+
+```json
+{
+  "//": "tflint-ignore-file: aws_instance_invalid_type",
+  "resource": {
+    "aws_instance": {
+      "foo": {
+        "instance_type": "t2.micro"
+      }
+    }
+  }
+}
+```
+
+Multiple rules can be listed as a comma-separated string:
+
+```json
+{
+  "//": "tflint-ignore-file: aws_instance_invalid_type, other_rule",
+  "resource": {
+    "aws_instance": {
+      "foo": {
+        "instance_type": "t2.micro"
+      }
+    }
+  }
+}
+```
+
+You can also append an arbitrary comment after the annotation — but the annotation must appear at the start of the property value:
+
+```json
+{
+  "//": "tflint-ignore-file: aws_instance_invalid_type # This instance type is new and TFLint doesn't know about it yet",
+  "resource": {
+    "aws_instance": {
+      "foo": {
+        "instance_type": "t2.micro"
+      }
+    }
+  }
+}
+```
+
+<Note>
+The line-level `tflint-ignore` annotation is **not** supported in JSON configuration files — only `tflint-ignore-file` is.
+</Note>

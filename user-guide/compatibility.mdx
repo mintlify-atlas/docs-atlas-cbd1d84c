@@ -1,0 +1,196 @@
+---
+title: "Terraform language compatibility in TFLint"
+description: "Learn which Terraform v1.x language features TFLint supports, including variables, locals, meta-arguments, functions, dynamic blocks, and environment variables."
+---
+
+TFLint parses and evaluates the Terraform language using its own parser, which is a fork of Terraform's native parser. This means TFLint can lint your configurations correctly even when Terraform itself is not installed at runtime.
+
+TFLint supports **Terraform v1.x syntax and semantics**, following the [Compatibility Promises](https://developer.hashicorp.com/terraform/language/v1-compatibility-promises) defined for that major version. New language features are only supported in newer TFLint releases; compatibility with bug fixes and experimental features is not guaranteed. The latest supported version is **Terraform v1.14**.
+
+## Supported language features
+
+<AccordionGroup>
+  <Accordion title="Input variables">
+    TFLint supports the same variable sources as Terraform: `--var`, `--var-file`, `TF_VAR_*` environment variables, and automatically loaded `terraform.tfvars` and `*.auto.tfvars` files. See [Input Variables](https://developer.hashicorp.com/terraform/language/values/variables).
+
+    Variables with a default value are evaluated just like in Terraform:
+
+    ```hcl
+    variable "instance_type" {
+      default = "t2.micro"
+    }
+
+    resource "aws_instance" "foo" {
+      instance_type = var.instance_type # => "t2.micro"
+    }
+    ```
+
+    Variables with no default are treated as unknown and ignored by rules:
+
+    ```hcl
+    variable "instance_type" {}
+
+    resource "aws_instance" "foo" {
+      instance_type = var.instance_type # => ignored
+    }
+    ```
+
+    Sensitive or ephemeral variables are also ignored, to avoid unintended disclosure:
+
+    ```hcl
+    variable "instance_type" {
+      sensitive = true
+      default   = "t2.micro"
+    }
+
+    resource "aws_instance" "foo" {
+      instance_type = var.instance_type # => ignored
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Local values">
+    TFLint supports [Local Values](https://developer.hashicorp.com/terraform/language/values/locals). Locals that depend on statically known values are resolved; those that depend on resource attributes or other runtime values resolve to unknown:
+
+    ```hcl
+    variable "foo" {
+      default = "variable value"
+    }
+
+    locals {
+      static   = "static value"
+      variable = var.foo
+      local    = local.static
+      resource = aws_instance.main.arn
+    }
+
+    local.static   # => "static value"
+    local.variable # => "variable value"
+    local.local    # => "static value"
+    local.resource # => ignored (unknown)
+    ```
+  </Accordion>
+
+  <Accordion title="count and for_each meta-arguments">
+    TFLint supports the [`count`](https://developer.hashicorp.com/terraform/language/meta-arguments/count) and [`for_each`](https://developer.hashicorp.com/terraform/language/meta-arguments/for_each) meta-arguments.
+
+    When `count` is `0`, the resource is not created and its issues are ignored:
+
+    ```hcl
+    resource "aws_instance" "foo" {
+      count = 0
+
+      instance_type = "invalid" # => ignored because the resource is not created
+    }
+    ```
+
+    When `count` is a known number greater than zero, TFLint evaluates the resource for each index:
+
+    ```hcl
+    resource "aws_instance" "foo" {
+      count = 2
+
+      instance_type = "t${count.index}.micro" # => "t0.micro" and "t1.micro"
+    }
+    ```
+
+    If the meta-argument value is unknown, the resource or module is skipped entirely:
+
+    ```hcl
+    variable "count" {}
+
+    resource "aws_instance" "foo" {
+      count = var.count
+
+      instance_type = "invalid" # => ignored
+    }
+    ```
+
+    <Note>
+    This behavior is rule-dependent. Rules like `terraform_deprecated_syntax` check resources regardless of `count` or `for_each` values.
+    </Note>
+  </Accordion>
+
+  <Accordion title="path.* and terraform.* values">
+    TFLint supports [filesystem and workspace info](https://developer.hashicorp.com/terraform/language/expressions/references#filesystem-and-workspace-info):
+
+    - `path.module`
+    - `path.root`
+    - `path.cwd`
+    - `terraform.workspace`
+
+    The [`terraform.applying`](https://developer.hashicorp.com/terraform/language/functions/terraform-applying) value always resolves to `false`.
+  </Accordion>
+
+  <Accordion title="Unsupported named values">
+    The following values depend on state or cannot be determined statically. TFLint resolves them all to unknown, so rules that reference them will not fire:
+
+    - `<RESOURCE TYPE>.<NAME>`
+    - `resource.<RESOURCE TYPE>.<NAME>`
+    - `ephemeral.<RESOURCE TYPE>.<NAME>`
+    - `module.<MODULE NAME>`
+    - `data.<DATA TYPE>.<NAME>`
+    - `self.<NAME>`
+
+    `ephemeral.<RESOURCE TYPE>.<NAME>` resolves to an unknown value marked as ephemeral. Most rules treat this the same as any other unknown, but some rules may handle it differently.
+  </Accordion>
+
+  <Accordion title="Built-in functions">
+    All [built-in functions](https://developer.hashicorp.com/terraform/language/functions) are fully supported. Functions whose return value cannot be determined statically — such as [`plantimestamp`](https://developer.hashicorp.com/terraform/language/functions/plantimestamp) — return an unknown value.
+
+    [Provider-defined functions](https://www.hashicorp.com/blog/terraform-1-8-adds-provider-functions-for-aws-google-cloud-and-kubernetes) always return unknown values, except for `provider::terraform::*` functions.
+  </Accordion>
+
+  <Accordion title="Dynamic blocks">
+    TFLint supports [dynamic blocks](https://developer.hashicorp.com/terraform/language/expressions/dynamic-blocks) and expands them before evaluating rules:
+
+    ```hcl
+    resource "aws_instance" "dynamic" {
+      dynamic "ebs_block_device" {
+        for_each = toset([
+          { size = 10 },
+          { size = 20 }
+        ])
+        content {
+          volume_size = ebs_block_device.value["size"] # => 10 and 20
+        }
+      }
+    }
+    ```
+
+    Similar to meta-argument support, some rules may process a dynamic block as-is without expansion.
+
+    - If `for_each` is **unknown**, the expanded block is empty.
+    - If `for_each` is **sensitive or ephemeral**, TFLint expands the block like Terraform does, but the mark does not propagate to child expressions and any expression containing an iterator resolves to unknown. This is a backwards-compatibility limitation that may be resolved in a future version.
+  </Accordion>
+
+  <Accordion title="Modules">
+    TFLint does not automatically inspect the contents of modules, but by default it analyzes module content to surface issues that arise from attributes in module calls:
+
+    ```hcl
+    resource "aws_instance" "static" {
+      ebs_block_device {
+        encrypted = false # => Must be encrypted
+      }
+    }
+
+    module "aws_instance" {
+      source = "./module/aws_instance"
+
+      encrypted = false # => Must be encrypted
+    }
+    ```
+
+    Remote modules can also be inspected. See [Calling modules](/user-guide/calling-modules) for details.
+  </Accordion>
+
+  <Accordion title="Environment variables">
+    The following Terraform environment variables are recognized by TFLint:
+
+    | Variable | Purpose |
+    |---|---|
+    | [`TF_VAR_name`](https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_var_name) | Set input variable values |
+    | [`TF_DATA_DIR`](https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_data_dir) | Override the `.terraform` data directory |
+    | [`TF_WORKSPACE`](https://developer.hashicorp.com/terraform/cli/config/environment-variables#tf_workspace) | Set the active workspace |
+  </Accordion>
+</AccordionGroup>

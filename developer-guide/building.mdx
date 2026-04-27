@@ -1,0 +1,144 @@
+---
+title: "Build and test TFLint from source"
+description: "Set up a Go development environment, compile TFLint locally, run unit tests with submodule support, and execute end-to-end CLI tests."
+---
+
+Building TFLint from source is straightforward if you have Go installed. The repository uses a `Makefile` for every common task — building, testing, and running end-to-end checks — so you rarely need to invoke `go` commands directly. This page walks you through the full workflow from cloning the repository to verifying your changes with both unit and integration tests.
+
+## Requirements
+
+You need **Go 1.24 or higher**. Check your installed version with:
+
+```bash
+go version
+```
+
+<Note>
+  The `go.mod` at the root of the repository pins the minimum Go toolchain. If your local version is older than the version listed there, upgrade Go before continuing.
+</Note>
+
+## Build TFLint
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/terraform-linters/tflint.git
+    cd tflint
+    ```
+  </Step>
+  <Step title="Compile the binary">
+    Run `make` from the repository root. This is an alias for the `build` target:
+
+    ```console
+    $ make
+    mkdir -p dist
+    go build -v -o dist/tflint
+    ```
+
+    The compiled binary is placed in the `dist/` directory. You can run it directly:
+
+    ```bash
+    ./dist/tflint --version
+    ```
+  </Step>
+  <Step title="(Optional) Install to GOPATH">
+    If you want `tflint` on your `$PATH` without manually copying the binary, use the `install` target:
+
+    ```bash
+    make install
+    ```
+
+    This runs `go install`, which places the binary in `$GOPATH/bin` (or `$HOME/go/bin` if `GOPATH` is not set).
+  </Step>
+</Steps>
+
+## Run unit tests
+
+After making changes, verify that all unit tests pass:
+
+```bash
+make test
+```
+
+The `test` target runs three things in order:
+
+1. `git submodule init` and `git submodule update` — ensures test fixtures are present
+2. `go run ./plugin/stub-generator` — regenerates plugin stubs used by tests
+3. `go test` across all packages, excluding test fixture directories and the integration test suite
+
+<Note>
+  If you run `go test ./...` directly instead of using `make test`, some tests that depend on Git submodules will fail. Initialize submodules manually first:
+
+  ```bash
+  git submodule init
+  git submodule update
+  ```
+</Note>
+
+The test suite has a five-minute timeout. If you are iterating on a specific package, you can run tests for just that package:
+
+```bash
+go test ./tflint/...
+go test ./plugin/...
+```
+
+Make sure to run `make test` at least once beforehand so that submodules and stubs are in place.
+
+## Run end-to-end tests
+
+The E2E test suite exercises the full CLI and is separate from the unit tests. It requires a `tflint` binary on your `$PATH`.
+
+<Steps>
+  <Step title="Build and install the binary">
+    The `e2e` Makefile target installs the binary automatically:
+
+    ```bash
+    make e2e
+    ```
+
+    Under the hood, `make e2e` runs the `prepare` target (submodules and stubs), then `go install` to put the binary on `$PATH`, and finally executes the integration tests:
+
+    ```bash
+    go test -timeout 5m $(go list ./integrationtest/... | grep -v race)
+    ```
+  </Step>
+  <Step title="Verify the installed binary is picked up">
+    The tests invoke the `tflint` command from your shell `$PATH`. If `go install` places binaries in `$HOME/go/bin`, make sure that directory is on your `$PATH`:
+
+    ```bash
+    export PATH="$HOME/go/bin:$PATH"
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+  There is also a race-condition test target that runs the integration tests with Go's race detector enabled:
+
+  ```bash
+  make e2e-race
+  ```
+
+  This is slower but catches data races that the standard E2E run may miss.
+</Tip>
+
+## Other useful make targets
+
+<CodeGroup>
+
+```bash Lint
+make lint
+```
+
+```bash Regenerate code
+make generate
+```
+
+```bash Clean build artifacts
+make clean
+```
+
+</CodeGroup>
+
+- **`make lint`** — runs `golangci-lint` against the main module and the `terraform/` subpackage separately.
+- **`make generate`** — runs `go generate ./...` to regenerate any generated Go files (for example, protobuf stubs).
+- **`make clean`** — removes the `dist/` directory.

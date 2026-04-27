@@ -1,0 +1,131 @@
+---
+title: "Install TFLint on Linux, macOS, and Windows"
+description: "Install TFLint using Homebrew, Chocolatey, a bash script, Docker, or GitHub Actions. Verify release integrity with GitHub CLI attestations."
+---
+
+TFLint is distributed as a single self-contained binary for Linux, macOS, and Windows on both AMD64 and ARM64 architectures. Choose the installation method that fits your workflow — all methods install the same binary from the official GitHub releases.
+
+## Installation
+
+<Tabs>
+  <Tab title="Linux">
+    The official bash script detects your architecture, downloads the latest release from GitHub, and installs the binary to `/usr/local/bin` (or the path set in `TFLINT_INSTALL_PATH`):
+
+    ```bash
+    curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+    ```
+
+    To pin a specific version, set `TFLINT_VERSION` before running the script:
+
+    ```bash
+    TFLINT_VERSION=v0.53.0 curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+    ```
+
+    The script supports `x86_64`, `i386`/`i686`, and `arm64`/`aarch64` architectures.
+
+    <Tip>If the install directory is not writable by your current user, the script automatically uses `sudo`.</Tip>
+  </Tab>
+  <Tab title="macOS">
+    Install with [Homebrew](https://brew.sh):
+
+    ```bash
+    brew install tflint
+    ```
+
+    Homebrew handles dependency management and updates. Run `brew upgrade tflint` to update to the latest version.
+  </Tab>
+  <Tab title="Windows">
+    Install with [Chocolatey](https://chocolatey.org):
+
+    ```cmd
+    choco install tflint
+    ```
+
+    <Warning>The Chocolatey package is not directly maintained by the TFLint maintainers. For the latest version, use the manual installation method.</Warning>
+  </Tab>
+  <Tab title="Docker">
+    Pull and run the official image from GitHub Container Registry. Mount your Terraform directory to `/data`:
+
+    ```bash
+    docker run --rm -v $(pwd):/data -t ghcr.io/terraform-linters/tflint
+    ```
+
+    To download plugins and run in a single command, override the entrypoint:
+
+    ```bash
+    docker run --rm -v $(pwd):/data -t --entrypoint /bin/sh ghcr.io/terraform-linters/tflint \
+      -c "tflint --init && tflint"
+    ```
+
+    The image is built on Alpine Linux and the working directory inside the container is `/data`.
+  </Tab>
+  <Tab title="GitHub Actions">
+    Use the official [setup-tflint](https://github.com/terraform-linters/setup-tflint) action to install TFLint in a GitHub Actions workflow:
+
+    ```yaml
+    - name: Set up TFLint
+      uses: terraform-linters/setup-tflint@v4
+      with:
+        tflint_version: latest
+
+    - name: Run TFLint
+      run: tflint --init && tflint
+    ```
+
+    The `setup-tflint` action also includes an example of caching the plugin directory to avoid GitHub API rate limits when installing plugins in CI.
+  </Tab>
+  <Tab title="Manual">
+    Download a release archive directly from the [GitHub releases page](https://github.com/terraform-linters/tflint/releases/latest).
+
+    Release archives follow the naming convention `tflint_{os}_{arch}.zip`. Available targets are:
+
+    | OS | Architectures |
+    |----|--------------|
+    | `linux` | `386`, `amd64`, `arm`, `arm64` |
+    | `darwin` | `amd64`, `arm64` |
+    | `windows` | `386`, `amd64` |
+
+    Unzip the archive and move the `tflint` binary (or `tflint.exe` on Windows) to a directory on your `PATH`.
+  </Tab>
+</Tabs>
+
+## Verifying a release
+
+TFLint releases include a `checksums.txt` file and artifact attestations published to GitHub. The recommended way to verify a release is with the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify checksums.txt -R terraform-linters/tflint
+sha256sum --ignore-missing -c checksums.txt
+```
+
+The first command verifies that `checksums.txt` was produced by the official GitHub Actions workflow in the `terraform-linters/tflint` repository. The second command verifies the integrity of the downloaded archive against the verified checksum file.
+
+<Note>Cosign signatures (`checksums.txt.pem` / `checksums.txt.keyless.sig`) are deprecated. Use the GitHub CLI attestation method shown above.</Note>
+
+## Confirming the installation
+
+After installing, confirm that TFLint is on your `PATH` and check the version:
+
+```bash
+tflint -v
+```
+
+You should see output similar to:
+
+```console
+TFLint version 0.53.0
++ ruleset.terraform (0.X.Y, bundled)
+```
+
+The `ruleset.terraform` line confirms that the bundled Terraform ruleset is active.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Create a config file, install a cloud provider plugin, and run your first lint check.
+  </Card>
+  <Card title="Configure plugins" icon="plug" href="/user-guide/plugins">
+    Learn how to declare, install, and pin versions for AWS, Azure, GCP, and custom plugins.
+  </Card>
+</CardGroup>

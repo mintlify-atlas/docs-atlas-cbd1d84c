@@ -1,0 +1,104 @@
+---
+title: "Use TFLint as a language server in your editor"
+description: "TFLint implements LSP v3.14.0, delivering real-time Terraform lint diagnostics in VS Code, Neovim, Emacs, and any other LSP-compatible editor."
+---
+
+TFLint ships a built-in language server that implements [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) v3.14.0. Once you point your editor's LSP client at TFLint, rule violations appear inline as diagnostics without leaving your editor or running a separate terminal command.
+
+## Starting the language server
+
+Start the server by passing the `--langserver` flag:
+
+```console
+$ tflint --langserver
+14:21:51 cli.go:185: Starting language server...
+```
+
+The server communicates over standard input/output using the VS Code JSON-RPC object codec, which is the format expected by most LSP clients.
+
+<Note>
+  The language server does not support `--chdir` or `--recursive`. If you pass either of those flags together with `--langserver`, TFLint will exit with an error. Run the server from the root of the Terraform module you want to lint.
+</Note>
+
+## Supported LSP methods
+
+TFLint currently supports diagnostics only. The following LSP methods are handled:
+
+| Method | Description |
+|---|---|
+| `initialize` | Returns server capabilities (full-document text sync, open/close notifications) |
+| `initialized` | Acknowledged; no-op |
+| `shutdown` | Marks the server as shutting down and rejects further requests |
+| `exit` | Closes the JSON-RPC connection |
+| `textDocument/didOpen` | Runs a full inspection and publishes diagnostics for the opened file's directory |
+| `textDocument/didClose` | Acknowledged; no-op |
+| `textDocument/didChange` | Re-runs inspection on every content change (full-document sync) and publishes updated diagnostics |
+| `workspace/didChangeWatchedFiles` | Reloads `.tflint.hcl` config and re-runs inspection when watched files change on disk |
+
+When an issue is resolved, TFLint clears the diagnostic by re-publishing an empty list for every file that previously had findings.
+
+<Note>
+  TFLint's language server only supports the `textDocument/publishDiagnostics` notification — features like code completion, hover information, go-to-definition, and code actions are not implemented.
+</Note>
+
+## Configuring your editor
+
+Any editor with an LSP client can use TFLint as a language server. You configure the client to launch `tflint --langserver` as the server command for Terraform (`.tf`) files.
+
+<Steps>
+  <Step title="Install TFLint">
+    Follow the [installation guide](/installation) to install TFLint and ensure it is available on your `PATH`.
+  </Step>
+  <Step title="Install plugins">
+    Run `tflint --init` in your Terraform project to install any plugins declared in `.tflint.hcl`. The language server loads plugins at startup using the same discovery logic as the CLI.
+  </Step>
+  <Step title="Configure your editor's LSP client">
+    Point your editor's LSP client at `tflint --langserver`. The exact setting depends on your editor.
+
+    <Tabs>
+      <Tab title="VS Code">
+        Install an extension that supports generic LSP servers (for example, the [HashiCorp Terraform extension](https://marketplace.visualstudio.com/items?itemName=HashiCorp.terraform) has native TFLint support, or you can use a generic LSP client extension). Configure the server command as `tflint` with arguments `["--langserver"]`.
+      </Tab>
+      <Tab title="Neovim (nvim-lspconfig)">
+        Register TFLint as a custom server in your Neovim LSP configuration:
+
+        ```lua
+        vim.lsp.start({
+          name = "tflint",
+          cmd = { "tflint", "--langserver" },
+          root_dir = vim.fn.getcwd(),
+          filetypes = { "terraform", "terraform-vars" },
+        })
+        ```
+      </Tab>
+      <Tab title="Emacs (lsp-mode)">
+        Add TFLint as a custom LSP client:
+
+        ```elisp
+        (lsp-register-client
+          (make-lsp-client
+            :new-connection (lsp-stdio-connection '("tflint" "--langserver"))
+            :major-modes '(terraform-mode)
+            :server-id 'tflint))
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Open a Terraform file">
+    Open any `.tf` file in your project. TFLint will run an inspection on the file's directory and surface any rule violations as diagnostics. Severity levels map directly to LSP diagnostic severities: `error` → Error, `warning` → Warning, `notice` → Information.
+  </Step>
+</Steps>
+
+## How the server loads configuration
+
+The language server reads your `.tflint.hcl` configuration file and any CLI flags you pass before `--langserver`. You can pass a custom config path with `--config`:
+
+```console
+$ tflint --config /path/to/custom.tflint.hcl --langserver
+```
+
+When `workspace/didChangeWatchedFiles` fires (for example, after you save `.tflint.hcl`), the server reloads the config file and re-runs the full inspection automatically.
+
+<Tip>
+  Configure your editor to watch `.tflint.hcl` as a workspace file so that rule changes take effect immediately without restarting the language server.
+</Tip>

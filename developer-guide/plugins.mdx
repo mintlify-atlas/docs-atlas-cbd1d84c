@@ -1,0 +1,158 @@
+---
+title: "Write a custom TFLint ruleset plugin"
+description: "Learn how to build, install, and publish a TFLint ruleset plugin using the tflint-plugin-sdk and the official template repository."
+---
+
+TFLint's rule engine is entirely plugin-based — every ruleset, including the bundled Terraform ruleset, runs as a separate binary that TFLint communicates with over gRPC. This architecture lets you ship custom rules without modifying TFLint itself. You author a Go binary using the [tflint-plugin-sdk](https://github.com/terraform-linters/tflint-plugin-sdk), publish it to GitHub, and TFLint installs it automatically with `tflint --init`.
+
+## Plugin architecture
+
+TFLint uses [go-plugin](https://github.com/hashicorp/go-plugin) to manage the plugin lifecycle. When TFLint starts, it launches each enabled plugin binary as a child process and connects to it over a local gRPC socket. The plugin acts as a gRPC server; TFLint acts as the client.
+
+You do not need to implement the gRPC protocol by hand. The [tflint-plugin-sdk](https://github.com/terraform-linters/tflint-plugin-sdk) wraps go-plugin and exposes a high-level Go API for defining rulesets and rules. Your plugin imports the SDK, implements the `RuleSet` and `Rule` interfaces, and calls `plugin.Serve` in `main`.
+
+## Creating a plugin
+
+<Steps>
+  <Step title="Create a repository from the template">
+    Visit [tflint-ruleset-template](https://github.com/terraform-linters/tflint-ruleset-template) and click **Use this template** to create a new repository. The repository name must follow the `tflint-ruleset-*` naming convention — for example, `tflint-ruleset-mycompany`.
+
+    For public repositories, you can add the [`tflint-ruleset`](https://github.com/topics/tflint-ruleset) topic to make your ruleset discoverable on the topic page.
+
+    The template repository includes:
+    - A skeleton ruleset and example rule
+    - A `Makefile` with `install` and `test` targets
+    - A GoReleaser configuration for publishing releases
+    - A GitHub Actions workflow that builds and publishes binaries on tag push
+  </Step>
+
+  <Step title="Build and install locally">
+    Clone your new repository and run `make install` to build the binary and place it in `~/.tflint.d/plugins`:
+
+    ```console
+    $ make install
+    go build
+    mkdir -p ~/.tflint.d/plugins
+    mv ./tflint-ruleset-template ~/.tflint.d/plugins
+    ```
+
+    Enable the plugin in your `.tflint.hcl` configuration file:
+
+    ```hcl
+    plugin "template" {
+        enabled = true
+    }
+    ```
+
+    Run `tflint -v` to verify that TFLint detects the installed ruleset:
+
+    ```console
+    $ tflint -v
+    TFLint version 0.28.1
+    + ruleset.template (0.1.0)
+    ```
+
+    After any code change, re-run `make install` and test your rules against Terraform configurations in your working directory.
+  </Step>
+
+  <Step title="Rename the ruleset and add rules">
+    Replace the template ruleset name and example rule with your own. The SDK exposes the full API for interacting with the host process — reading resource attributes, walking expressions, emitting issues, and more.
+
+    See the [tflint-plugin-sdk API reference](https://pkg.go.dev/github.com/terraform-linters/tflint-plugin-sdk) on pkg.go.dev for the complete interface. Key types you will implement include:
+
+    - **`RuleSet`** — describes your plugin (name, version, rules list)
+    - **`Rule`** — implements `Name()`, `Severity()`, and `Check(runner)` for a single rule
+    - **`Runner`** — provided by the SDK; lets your rule inspect Terraform configurations and emit findings
+
+    Use `make install` after each change to test locally before publishing.
+  </Step>
+
+  <Step title="Publish a GitHub Release for automatic installation">
+    When you are ready to share your plugin, create a GitHub Release. TFLint can automatically download and install plugins from GitHub Releases using `tflint --init`, but only if the release meets the following requirements.
+
+    **Release asset requirements:**
+
+    | Requirement | Detail |
+    |---|---|
+    | Tag format | `v1.1.1` (semver with leading `v`) |
+    | Asset naming | `tflint-ruleset-{name}_{GOOS}_{GOARCH}.zip` |
+    | Zip contents | Binary named `tflint-ruleset-{name}` (or `.exe` on Windows) |
+    | Checksum file | `checksums.txt` with a SHA-256 hash per zip file |
+
+    **Signing requirements** (one of the following):
+
+    <Tabs>
+      <Tab title="Artifact attestation (recommended)">
+        Add a step in your GitHub Actions release workflow that attests `checksums.txt` using the [`attest-build-provenance` action](https://github.com/actions/attest-build-provenance):
+
+        ```yaml
+        - name: Attest checksums
+          uses: actions/attest-build-provenance@v1
+          with:
+            subject-path: dist/checksums.txt
+        ```
+
+        TFLint verifies the attestation against the Sigstore trust root, ensuring the binary was built by your repository's GitHub Actions workflow.
+      </Tab>
+      <Tab title="PGP signing key">
+        Include a `checksums.txt.sig` file in the release. The file must be a detached signature in binary OpenPGP format over `checksums.txt`. Reference your ASCII-armored public key in your `.tflint.hcl` plugin block:
+
+        ```hcl
+        plugin "myplugin" {
+          enabled    = true
+          version    = "1.0.0"
+          source     = "github.com/myorg/tflint-ruleset-myplugin"
+          signing_key = <<-EOT
+            -----BEGIN PGP PUBLIC KEY BLOCK-----
+            ...
+            -----END PGP PUBLIC KEY BLOCK-----
+          EOT
+        }
+        ```
+      </Tab>
+    </Tabs>
+
+    The GoReleaser configuration included in the template handles binary building, zipping, checksum generation, and asset naming automatically. Push a tag to trigger the release workflow:
+
+    ```console
+    $ git tag v1.0.0
+    $ git push origin v1.0.0
+    ```
+
+    Once the release is published, users can install your plugin automatically by adding it to their `.tflint.hcl` with `source` and `version` set, then running `tflint --init`.
+  </Step>
+</Steps>
+
+## Manual installation
+
+If you prefer not to publish a GitHub Release, you can distribute your plugin binary directly. Place the binary in the plugin directory and omit `source` and `version` from the plugin block:
+
+```hcl
+plugin "myplugin" {
+  enabled = true
+}
+```
+
+TFLint resolves the plugin directory using the following priority order:
+
+1. `plugin_dir` setting in the global config
+2. `TFLINT_PLUGIN_DIR` environment variable
+3. `./.tflint.d/plugins` in the current directory (if it exists)
+4. `~/.tflint.d/plugins` in the home directory (fallback)
+
+Place the binary at `{plugin_dir}/tflint-ruleset-{name}` (or `tflint-ruleset-{name}.exe` on Windows). TFLint will find and launch it on the next run.
+
+<Note>
+  When `source` or `version` is omitted, `tflint --init` will not attempt to download the plugin. You are responsible for keeping the binary up to date.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="tflint-plugin-sdk API reference" icon="code" href="https://pkg.go.dev/github.com/terraform-linters/tflint-plugin-sdk">
+    Browse the full SDK interface on pkg.go.dev, including Runner methods for reading attributes, blocks, and module calls.
+  </Card>
+  <Card title="API compatibility" icon="shield-check" href="/developer-guide/api-compatibility">
+    Learn which SDK versions are compatible with which TFLint versions, and what to check when upgrading.
+  </Card>
+</CardGroup>
